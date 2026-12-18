@@ -52,7 +52,7 @@ const RULES_TEXT = {
 
 const STYLES = `
   .causal-card{
-    --fs:clamp(15px,3.6cqw,20px);
+    --fs:clamp(17px,5cqw,28px);
     --green:#1f883d;--amber:#c2810a;--red:#d93a3a;
     --card-bg:#ffffff;--text:#15262e;--sec:#51636c;
     --divider:rgba(20,40,50,.1);--primary:#0a6ed1;--sub-bg:#eef1f3;
@@ -86,7 +86,7 @@ const STYLES = `
   .verdict .v-sub{font-weight:600;color:var(--sec);font-size:calc(var(--fs)*0.64);width:100%}
 
   .plan-scroll{overflow-x:auto;margin-bottom:8px}
-  svg.plan{width:100%;min-width:360px;height:auto;display:block;font-family:inherit}
+  svg.plan{width:100%;min-width:520px;height:auto;display:block;font-family:inherit}
   .gh{fill:var(--gh-bg);stroke:var(--wall);stroke-width:2.5}
   .strip-track{fill:var(--track)}
   .strip-ghost{fill:color-mix(in srgb,var(--text) 5%,transparent)}
@@ -95,17 +95,17 @@ const STYLES = `
   .strip-frame{stroke:transparent;stroke-width:1.5;fill:none}
   .strip-hit:focus{outline:none}
   .strip-hit:focus-visible + .strip-frame{stroke:var(--primary);stroke-width:2}
-  .strip-lbl{font-size:12px;font-weight:800;fill:var(--text);pointer-events:none}
-  .strip-pos{font-size:11px;font-weight:700;fill:var(--sec);pointer-events:none}
-  .strip-meta{font-size:9.5px;font-weight:700;pointer-events:none}
-  .side-lbl{font-size:13px;font-weight:800;fill:var(--sec);pointer-events:none}
+  .strip-lbl{font-size:15px;font-weight:800;fill:var(--text);pointer-events:none}
+  .strip-pos{font-size:13px;font-weight:700;fill:var(--sec);pointer-events:none}
+  .strip-meta{font-size:12px;font-weight:700;pointer-events:none}
+  .side-lbl{font-size:16px;font-weight:800;fill:var(--sec);pointer-events:none}
   .zone-chip{fill:color-mix(in srgb,var(--text) 4%,transparent);stroke:var(--divider);stroke-width:1}
-  .zone-t{font-size:12px;font-weight:800;fill:var(--text);pointer-events:none}
-  .zone-v{font-size:10px;pointer-events:none}
-  .wx-t{font-size:11.5px;font-weight:700;fill:var(--text);pointer-events:none}
+  .zone-t{font-size:15px;font-weight:800;fill:var(--text);pointer-events:none}
+  .zone-v{font-size:12.5px;pointer-events:none}
+  .wx-t{font-size:14px;font-weight:700;fill:var(--text);pointer-events:none}
   .wx-s{font-size:10.5px;fill:var(--sec);pointer-events:none}
-  .compass-t{font-size:12.5px;font-weight:800;fill:var(--sec);pointer-events:none}
-  .ghost-lbl{font-size:9.5px;fill:var(--sec);opacity:.65;pointer-events:none}
+  .compass-t{font-size:15px;font-weight:800;fill:var(--sec);pointer-events:none}
+  .ghost-lbl{font-size:12px;fill:var(--sec);opacity:.65;pointer-events:none}
 
   .detail{border:1px solid var(--divider);border-radius:12px;padding:10px 12px;background:color-mix(in srgb,var(--primary) 4%,transparent);font-size:calc(var(--fs)*0.7);margin-bottom:10px;display:none}
   .detail.show{display:block}
@@ -345,7 +345,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       '<g><rect class="zone-chip" x="' + x + '" y="' + y + '" width="' + w + '" height="36" rx="8"/>' +
       '<text class="zone-t" x="' + (x + 9) + '" y="' + (y + 15) + '">' + esc(z.label) + "</text>" +
       '<rect x="' + (x + 7) + '" y="' + (y + 18) + '" width="44" height="15" rx="7.5" fill="' + col + '"/>' +
-      '<text x="' + (x + 29) + '" y="' + (y + 29) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:10px;font-weight:800">' + (z.t === null ? "—" : z.t + "°C") + "</text>" +
+      '<text x="' + (x + 29) + '" y="' + (y + 29) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:12px;font-weight:800">' + (z.t === null ? "—" : z.t + "°C") + "</text>" +
       '<text class="zone-v" x="' + (x + 57) + '" y="' + (y + 29) + '" fill="var(--sec)">' + (z.h === null ? "—" : z.h + "%") + "</text></g>"
     );
   }
@@ -424,7 +424,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         '<text class="wx-t" x="690" y="163">戶外站</text>' +
         '<text class="wx-s" x="690" y="178">' + (vm.out.t === null ? "—" : vm.out.t + "°C") + " · " + (vm.out.h === null ? "—" : vm.out.h + "%") + "</text>" +
         '<rect x="686" y="184" width="48" height="17" rx="8.5" fill="' + (raining ? "var(--red)" : "var(--green)") + '"/>' +
-        '<text x="710" y="196.5" text-anchor="middle" fill="var(--card-bg)" style="font-size:10px;font-weight:800">' + esc(vm.rain.text) + "</text>" +
+        '<text x="710" y="196.5" text-anchor="middle" fill="var(--card-bg)" style="font-size:12px;font-weight:800">' + esc(vm.rain.text) + "</text>" +
         (vm.rain.mismatch ? '<text x="739" y="196.5" fill="var(--amber)" style="font-size:10px;font-weight:800">⚠</text>' : "") + "</g>"
     );
     // wind arrow (windward side, pointing inward), thickness ∝ wind speed
@@ -448,7 +448,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const lx = useO1 ? o1x : o2x, ly = useO1 ? o1y : o2y;
     const numTxt = vm.wind.ms === null ? "—" : vm.wind.ms.toFixed(1);
     p.push('<g><rect x="' + (lx - 26).toFixed(1) + '" y="' + (ly - 9).toFixed(1) + '" width="52" height="18" rx="9" fill="' + windCol + '"/>' +
-      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 4.5).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:12px;font-weight:800">' + numTxt + '<tspan style="font-size:9px;font-weight:700"> m/s</tspan></text></g>');
+      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 4.5).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:13.5px;font-weight:800">' + numTxt + '<tspan style="font-size:10px;font-weight:700"> m/s</tspan></text></g>');
     // rain overlay
     if (raining) {
       const drops = [];

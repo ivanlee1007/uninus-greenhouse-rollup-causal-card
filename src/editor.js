@@ -59,9 +59,17 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     this._render();
   }
   set hass(hass) {
+    const first = !this._hass;
     this._hass = hass;
-    // Pickers need hass to populate; re-render once hass arrives.
-    if (hass) this._render();
+    if (first) {
+      this._render();
+    } else if (this._ed) {
+      // Update existing pickers in place. Do NOT re-render: HA keeps the
+      // editor's hass current (many updates per second); re-rendering would
+      // destroy and recreate every picker/select each tick, so a dropdown
+      // could never stay open long enough to interact with it.
+      this._ed.querySelectorAll("ha-entity-picker").forEach((pk) => (pk.hass = hass));
+    }
   }
   connectedCallback() {
     this._render();
@@ -69,6 +77,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
 
   _fire(patch) {
     const config = { ...this._config, ...patch };
+    this._config = config;
     this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
   }
 

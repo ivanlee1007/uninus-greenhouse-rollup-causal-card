@@ -45,6 +45,34 @@ const ZONE_POS = [
   [312, 354],
 ];
 
+// ---- Compact (narrow-card) plan geometry; viewBox 0 0 530 540 ----
+// Greenhouse MAXIMIZED (fills the narrow viewBox); compass + outdoor station are
+// moved into a bottom info band so neither constrains the greenhouse width.
+// Wind arrows + windward glow are computed from the greenhouse rect (windArrowsC/
+// glowBandsC) so the greenhouse can be resized freely. Toggled by container query.
+const GHc = { x: 68, y: 100, w: 396, h: 286 };
+function windArrowsC(G) {
+  const cx = G.x + G.w / 2, cy = G.y + G.h / 2, R = G.x + G.w, B = G.y + G.h;
+  return {
+    北: { h: [cx, G.y - 24], t: [cx, G.y - 52] },
+    東北: { h: [R + 18, G.y - 14], t: [R + 40, G.y - 36] },
+    東: { h: [R + 20, cy], t: [R + 44, cy] },
+    東南: { h: [R + 18, B + 14], t: [R + 40, B + 36] },
+    南: { h: [cx, B + 24], t: [cx, B + 52] },
+    西南: { h: [G.x - 18, B + 14], t: [G.x - 40, B + 36] },
+    西: { h: [G.x - 20, cy], t: [G.x - 44, cy] },
+    西北: { h: [G.x - 18, G.y - 14], t: [G.x - 40, G.y - 36] },
+  };
+}
+function glowBandsC(G) {
+  return {
+    北: [G.x + 26, G.y - 20, G.w - 52, 40],
+    南: [G.x + 26, G.y + G.h - 20, G.w - 52, 40],
+    西: [G.x - 20, G.y + 36, 40, G.h - 72],
+    東: [G.x + G.w - 20, G.y + 36, 40, G.h - 72],
+  };
+}
+
 const RULES_TEXT = {
   up: "下雨→<b>關閉全部上捲揚</b>（條件1）\n沒下雨且區溫＜20°C→<b>關閉</b>對應側（條件2）\n沒下雨且風速＞5 m/s→<b>關閉</b>迎風面（條件3）\n環控值超標＋沒下雨＋風＜5＋溫＞20→<b>開啟</b>（位置＜50% 才開）",
   down: "下雨→<b>關閉</b>迎風側（風＞10 全閉／≤10 半閉；條件1）\n沒下雨且區溫＜27→全閉、＜25→半閉（條件2）\n沒下雨且風＞10→全閉迎風、＞7→半閉（條件3）\n環控值超標＋沒下雨＋風向守衛過＋溫＞25/27→第1段<b>全開</b>／第2段<b>半開</b>",
@@ -87,6 +115,8 @@ const STYLES = `
 
   .plan-scroll{overflow-x:auto;margin-bottom:8px}
   svg.plan{width:100%;min-width:0;height:auto;display:block;font-family:inherit}
+  .plan-compact{display:none}
+  @container (max-width:559px){.plan-wide{display:none}.plan-compact{display:block}}
   .gh{fill:var(--gh-bg);stroke:var(--wall);stroke-width:2.5}
   .strip-track{fill:var(--track)}
   .strip-ghost{fill:color-mix(in srgb,var(--text) 5%,transparent)}
@@ -233,7 +263,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._cardEl.innerHTML =
       this._header(vm, level) +
       this._verdict(vm, level) +
-      '<div class="plan-scroll">' + this._plan(vm, level) + "</div>" +
+      '<div class="plan-scroll"><div class="plan-wide">' + this._plan(vm, level) + '</div><div class="plan-compact">' + this._planCompact(vm, level) + "</div></div>" +
       this._detail(vm, level) +
       this._feed(vm, level) +
       (this._config.show_rules ? this._rules(level) : "") +
@@ -285,14 +315,14 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return '<tspan fill="var(--sec)">無法推定</tspan>';
   }
 
-  _hStrip(vm, level, side, x, y, w, active, labelSide) {
+  _hStrip(vm, level, side, x, y, w, active, labelSide, compact) {
     const other = level === "up" ? "down" : "up";
     const c = vm.covers[level][side];
     const ghost = vm.covers[other][side];
     if (!active) {
       return (
         '<g aria-hidden="true"><rect class="strip-ghost" x="' + x + '" y="' + y + '" width="' + w + '" height="' + ST + '" rx="3"/>' +
-        '<text class="ghost-lbl" x="' + (x + w / 2) + '" y="' + (labelSide === "above" ? y - 4 : y + ST + 10) + '" text-anchor="middle">' + esc(ghost.name) + "（" + (ghost.pos === null ? "—" : ghost.pos + "%") + "）</text></g>"
+        (compact ? "" : '<text class="ghost-lbl" x="' + (x + w / 2) + '" y="' + (labelSide === "above" ? y - 4 : y + ST + 10) + '" text-anchor="middle">' + esc(ghost.name) + "（" + (ghost.pos === null ? "—" : ghost.pos + "%") + "）</text>") + "</g>"
       );
     }
     const posTxt = c.pos === null ? "—" : c.pos + "%";
@@ -311,14 +341,14 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     );
   }
 
-  _vStrip(vm, level, side, x, y, h, active, labelSide) {
+  _vStrip(vm, level, side, x, y, h, active, labelSide, compact) {
     const other = level === "up" ? "down" : "up";
     const c = vm.covers[level][side];
     const ghost = vm.covers[other][side];
     if (!active) {
       return (
         '<g aria-hidden="true"><rect class="strip-ghost" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + h + '" rx="3"/>' +
-        '<text class="ghost-lbl" x="' + (labelSide === "left" ? x - 5 : x + ST + 5) + '" y="' + (y + h / 2) + '" text-anchor="' + (labelSide === "left" ? "end" : "start") + '" dominant-baseline="middle">' + esc(ghost.name) + " " + (ghost.pos === null ? "—" : ghost.pos + "%") + "</text></g>"
+        (compact ? "" : '<text class="ghost-lbl" x="' + (labelSide === "left" ? x - 5 : x + ST + 5) + '" y="' + (y + h / 2) + '" text-anchor="' + (labelSide === "left" ? "end" : "start") + '" dominant-baseline="middle">' + esc(ghost.name) + " " + (ghost.pos === null ? "—" : ghost.pos + "%") + "</text>") + "</g>"
       );
     }
     const posTxt = c.pos === null ? "—" : c.pos + "%";
@@ -326,15 +356,19 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const anchor = labelSide === "left" ? "end" : "start";
     const lx = labelSide === "left" ? x - 6 : x + ST + 6;
     const aria = c.name + "捲揚 " + posTxt + " " + (c.state === "open" ? "已開啟" : "已關閉") + "，點擊查看因果";
+    // compact: name at strip top, omit pos/meta text (frees mid-height for the
+    // wind arrow + speed capsule; exact position lives in the detail panel).
+    const lblY = compact ? y + 14 : y + h / 2 - 6;
     return (
       '<g data-side="' + side + '">' +
       '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 4) + '" y="' + (y - 3) + '" width="' + (ST + 8) + '" height="' + (h + 6) + '" rx="4"><title>' + esc(aria) + "</title></rect>" +
       '<rect class="strip-track" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + h + '" rx="3"/>' +
       (fillH > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + fillH.toFixed(1) + '" rx="3" fill="' + this._stripColor(c) + '"/>' : "") +
       '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (ST + 4) + '" height="' + (h + 4) + '" rx="4"/>' +
-      '<text class="strip-lbl" x="' + lx + '" y="' + (y + h / 2 - 6) + '" text-anchor="' + anchor + '">' + esc(c.name) + "</text>" +
-      '<text class="strip-pos" x="' + lx + '" y="' + (y + h / 2 + 7) + '" text-anchor="' + anchor + '">' + posTxt + "</text>" +
-      '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19) + '" text-anchor="' + anchor + '">' + this._provBadge(c.prov) + "</text></g>"
+      '<text class="strip-lbl" x="' + lx + '" y="' + lblY + '" text-anchor="' + anchor + '">' + esc(c.name) + "</text>" +
+      (compact ? "" :
+        '<text class="strip-pos" x="' + lx + '" y="' + (y + h / 2 + 7) + '" text-anchor="' + anchor + '">' + posTxt + "</text>" +
+        '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19) + '" text-anchor="' + anchor + '">' + this._provBadge(c.prov) + "</text>") + "</g>"
     );
   }
 
@@ -379,10 +413,11 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return '<text class="side-lbl" x="' + x + '" y="' + y + '" text-anchor="' + anchor + '"' + (w ? ' style="fill:var(--amber)"' : "") + ">" + esc(side) + (w ? "·迎風" : "") + "</text>";
   }
 
-  _windwardGlows(vm, level) {
+  _windwardGlows(vm, level, bands) {
+    const B = bands || GLOW_BANDS;
     return windwardSides(level, vm)
       .map((s) => {
-        const b = GLOW_BANDS[s];
+        const b = B[s];
         if (!b) return "";
         return '<rect x="' + b[0] + '" y="' + b[1] + '" width="' + b[2] + '" height="' + b[3] + '" rx="10" fill="color-mix(in srgb, var(--amber) 13%, transparent)"/>';
       })
@@ -461,6 +496,95 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       p.push('<g class="rain-overlay" aria-hidden="true">' + drops.join("") + "</g>");
     }
     return '<svg class="plan" viewBox="0 0 780 512" role="img" aria-label="溫室俯視圖與' + (up ? "上" : "下") + '捲揚狀態">' + p.join("") + "</svg>";
+  }
+
+  // Compact layout for narrow cards: greenhouse shrunk to fill a narrow viewBox,
+  // outdoor station moved BELOW (horizontal band) instead of fixed-right, wind
+  // arrows tucked closer. Narrower viewBox → larger rendered text on narrow cards.
+  _planCompact(vm, level) {
+    const p = [];
+    const up = level === "up";
+    const G = GHc;
+    p.push('<rect class="gh" x="' + G.x + '" y="' + G.y + '" width="' + G.w + '" height="' + G.h + '" rx="16"/>');
+    p.push(this._windwardGlows(vm, level, glowBandsC(G)));
+    p.push('<text class="side-lbl" x="' + (G.x + G.w / 2) + '" y="' + (G.y + G.h / 2 - 6) + '" text-anchor="middle">溫室（俯視示意）</text>');
+    p.push('<text class="wx-s" x="' + (G.x + G.w / 2) + '" y="' + (G.y + G.h / 2 + 12) + '" text-anchor="middle">' + (up ? "實條＝上捲揚（屋簷）" : "實條＝下捲揚（側牆）") + " · 淡軌＝另一層參考</text>");
+    // strips (compact greenhouse; ghost labels omitted to free interior space)
+    const sx = G.x + 30, swd = G.w - 60;
+    p.push(this._hStrip(vm, level, "北", sx, G.y - 18, swd, up, "above", true));
+    p.push(this._hStrip(vm, level, "北", sx, G.y + 6, swd, !up, "below", true));
+    p.push(this._sideLbl(vm, level, "北", G.x + 20, G.y - 2, "end"));
+    p.push(this._hStrip(vm, level, "南", sx, G.y + G.h + 8, swd, up, "below", true));
+    p.push(this._hStrip(vm, level, "南", sx, G.y + G.h - 16, swd, !up, "above", true));
+    p.push(this._sideLbl(vm, level, "南", G.x + 20, G.y + G.h + 6, "end"));
+    const vy = G.y + 34, vht = G.h - 68;
+    p.push(this._vStrip(vm, level, "西", G.x - 18, vy, vht, up, "left", true));
+    p.push(this._vStrip(vm, level, "西", G.x + 6, vy, vht, !up, "right", true));
+    p.push(this._sideLbl(vm, level, "西", G.x - 14, G.y + 18, "middle"));
+    p.push(this._vStrip(vm, level, "東", G.x + G.w + 8, vy, vht, up, "right", true));
+    p.push(this._vStrip(vm, level, "東", G.x + G.w - 16, vy, vht, !up, "left", true));
+    p.push(this._sideLbl(vm, level, "東", G.x + G.w + 14, G.y + 18, "middle"));
+    // zone chips (G-relative; avoid the center label)
+    const zonePos = [
+      [G.x + 34, G.y + 24],
+      [G.x + G.w - 164, G.y + 24],
+      [G.x + 104, G.y + G.h - 84],
+    ];
+    vm.zones.forEach((z, i) => {
+      const pos = zonePos[i] || zonePos[i % zonePos.length];
+      p.push(this._zoneChip(vm, level, pos[0], pos[1], 130, z));
+    });
+    // bottom info band: compass + outdoor station (moved out of the greenhouse
+    // area so neither constrains the greenhouse width)
+    const raining = vm.rain.raining;
+    const oy = G.y + G.h + 64;
+    const ccx = G.x + 26, ccy = oy + 34;
+    p.push(
+      '<g><rect class="zone-chip" x="' + G.x + '" y="' + oy + '" width="' + G.w + '" height="62" rx="9"/>' +
+        '<circle cx="' + ccx + '" cy="' + ccy + '" r="16" fill="none" stroke="var(--divider)" stroke-width="1.5"/>' +
+        '<path d="M' + ccx + " " + (ccy - 11) + " L" + (ccx - 5) + " " + (ccy + 3) + " L" + ccx + " " + ccy + " L" + (ccx + 5) + " " + (ccy + 3) + ' Z" fill="var(--red)"/>' +
+        '<text class="compass-t" x="' + ccx + '" y="' + (oy + 15) + '" text-anchor="middle">北</text>' +
+        this._weatherIcon(G.x + 66, oy + 31, raining) +
+        '<text class="wx-t" x="' + (G.x + 90) + '" y="' + (oy + 23) + '">戶外站</text>' +
+        '<text class="wx-s" x="' + (G.x + 90) + '" y="' + (oy + 43) + '">' + (vm.out.t === null ? "—" : vm.out.t + "°C") + " · " + (vm.out.h === null ? "—" : vm.out.h + "%") + "</text>" +
+        '<rect x="' + (G.x + 200) + '" y="' + (oy + 23) + '" width="64" height="19" rx="9.5" fill="' + (raining ? "var(--red)" : "var(--green)") + '"/>' +
+        '<text x="' + (G.x + 232) + '" y="' + (oy + 36.5) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:12px;font-weight:800">' + esc(vm.rain.text) + "</text>" +
+        (vm.rain.mismatch ? '<text x="' + (G.x + 272) + '" y="' + (oy + 36.5) + '" fill="var(--amber)" style="font-size:11px;font-weight:800">⚠</text>' : "") + "</g>"
+    );
+    // wind arrow (windward side, pointing inward), thickness ∝ wind speed
+    const windCol = this._windCol(vm, level);
+    const windMs = vm.wind.ms === null ? 0 : vm.wind.ms;
+    const sw = Math.min(2 + windMs * 0.42, 9);
+    const arrowsC = windArrowsC(G);
+    const A = arrowsC[vm.wind.dir] || arrowsC["東"];
+    const Hx = A.h[0], Hy = A.h[1], Tx = A.t[0], Ty = A.t[1];
+    const wdx = Hx - Tx, wdy = Hy - Ty, wlen = Math.hypot(wdx, wdy) || 1;
+    const wux = wdx / wlen, wuy = wdy / wlen, wpx = -wuy, wpy = wux;
+    const headLen = sw * 1.7, headHalf = sw * 1.05;
+    const bx = Hx - wux * headLen, by = Hy - wuy * headLen;
+    p.push('<path d="M' + Tx + " " + Ty + " L" + bx.toFixed(1) + " " + by.toFixed(1) + '" stroke="' + windCol + '" stroke-width="' + sw.toFixed(2) + '" stroke-linecap="round"/>');
+    p.push('<path d="M' + Hx + " " + Hy + " L" + (bx + wpx * headHalf).toFixed(1) + " " + (by + wpy * headHalf).toFixed(1) + " L" + (bx - wpx * headHalf).toFixed(1) + " " + (by - wpy * headHalf).toFixed(1) + ' Z" fill="' + windCol + '"/>');
+    const mx = (Tx + bx) / 2, my = (Ty + by) / 2;
+    const off = 12 + sw * 0.5;
+    const o1x = mx + wpx * off, o1y = my + wpy * off, o2x = mx - wpx * off, o2y = my - wpy * off;
+    const uiScore = (px, py) => Math.min(Math.hypot(px - (G.x + G.w / 2), py - (oy + 31)), Math.hypot(px - ccx, py - ccy));
+    const useO1 = uiScore(o1x, o1y) >= uiScore(o2x, o2y);
+    const lx = useO1 ? o1x : o2x, ly = useO1 ? o1y : o2y;
+    const numTxt = vm.wind.ms === null ? "—" : vm.wind.ms.toFixed(1);
+    p.push('<g><rect x="' + (lx - 26).toFixed(1) + '" y="' + (ly - 9).toFixed(1) + '" width="52" height="18" rx="9" fill="' + windCol + '"/>' +
+      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 4.5).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:13.5px;font-weight:800">' + numTxt + '<tspan style="font-size:10px;font-weight:700"> m/s</tspan></text></g>');
+    // rain overlay
+    if (raining) {
+      const drops = [];
+      for (let i = 0; i < 13; i++) {
+        const x = 10 + ((i * 47) % 505);
+        const delay = ((i * 0.19) % 1.15).toFixed(2);
+        const len = 9 + (i % 3) * 3;
+        drops.push('<line class="raindrop" x1="' + x + '" y1="-14" x2="' + (x - 2) + '" y2="' + (-14 + len) + '" stroke="#6fb0d6" stroke-width="1.6" stroke-linecap="round" style="animation-delay:' + delay + 's"/>');
+      }
+      p.push('<g class="rain-overlay" aria-hidden="true">' + drops.join("") + "</g>");
+    }
+    return '<svg class="plan" viewBox="0 0 530 540" role="img" aria-label="溫室俯視圖與' + (up ? "上" : "下") + '捲揚狀態">' + p.join("") + "</svg>";
   }
 
   _windCol(vm, level) {

@@ -86,7 +86,7 @@ const STYLES = `
   .verdict .v-sub{font-weight:600;color:var(--sec);font-size:calc(var(--fs)*0.64);width:100%}
 
   .plan-scroll{overflow-x:auto;margin-bottom:8px}
-  svg.plan{width:100%;min-width:520px;height:auto;display:block;font-family:inherit}
+  svg.plan{width:100%;min-width:0;height:auto;display:block;font-family:inherit}
   .gh{fill:var(--gh-bg);stroke:var(--wall);stroke-width:2.5}
   .strip-track{fill:var(--track)}
   .strip-ghost{fill:color-mix(in srgb,var(--text) 5%,transparent)}

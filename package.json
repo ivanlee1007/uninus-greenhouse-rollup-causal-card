@@ -1,0 +1,27 @@
+{
+  "name": "uninus-greenhouse-rollup-causal-card",
+  "version": "0.1.0",
+  "description": "Home Assistant Lovelace card — UNiNUS greenhouse roll-up cover causal transparency (V4 unified): top-down plan view, wind dir/speed arrow, rain status, zone temp/humidity capsules, gate verdicts. Read-only v1.",
+  "type": "module",
+  "main": "uninus-greenhouse-rollup-causal-card.js",
+  "scripts": {
+    "test": "node --test",
+    "build": "node scripts/build.mjs",
+    "check": "npm test && npm run build && node --check uninus-greenhouse-rollup-causal-card.js",
+    "ci": "npm run check && git diff --check"
+  },
+  "keywords": [
+    "home-assistant",
+    "lovelace",
+    "hacs",
+    "greenhouse",
+    "rollup",
+    "causal",
+    "cover",
+    "custom-card"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "^0.25.6"
+  }
+}

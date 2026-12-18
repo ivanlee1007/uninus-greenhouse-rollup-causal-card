@@ -1,0 +1,508 @@
+// UNiNUS Greenhouse Rollup Causal Card — V4 unified card (read-only v1).
+//
+// Ports the approved V4 mockup (top-down greenhouse plan, wind-direction arrow
+// scaled by speed, rain icon/animation, zone temp/humidity capsules, collapsible
+// recent-action drawer, causal verdict, per-side detail) into a Home Assistant
+// custom element. All data comes from resolveRollup(hass, config) — no fixtures.
+//
+// innerHTML/SVG-string usage is safe: every dynamic value passes through esc().
+
+import {
+  normalizeConfig,
+  getStubConfig,
+  resolveRollup,
+  computeVerdict,
+  sideGates,
+  windwardSides,
+  zoneOfSide,
+  SIDES,
+} from "./model.js";
+
+const esc = (s) =>
+  String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// ---- plan geometry (V3/V4 coordinates; viewBox 0 0 780 512) ----
+const GH = { x: 150, y: 100, w: 460, h: 330 };
+const ST = 9;
+// Wind arrow placed on the windward side (8 positions), pointing inward (the
+// direction the wind blows toward). h=arrowhead tip (near greenhouse), t=tail (outer).
+const WIND_ARROWS = {
+  北: { h: [380, 58], t: [380, 26] },
+  東北: { h: [622, 88], t: [644, 66] },
+  東: { h: [690, 265], t: [722, 265] },
+  東南: { h: [622, 442], t: [644, 464] },
+  南: { h: [380, 466], t: [380, 496] },
+  西南: { h: [138, 442], t: [116, 464] },
+  西: { h: [78, 265], t: [42, 265] },
+  西北: { h: [130, 82], t: [110, 62] },
+};
+// Windward glow bands per side (x, y, w, h).
+const GLOW_BANDS = { 北: [182, 76, 396, 42], 南: [182, 402, 396, 42], 西: [126, 136, 42, 258], 東: [590, 136, 42, 258] };
+// Zone chip anchor positions (default 3 zones; extra zones reuse positions).
+const ZONE_POS = [
+  [166, 118],
+  [436, 198],
+  [312, 354],
+];
+
+const RULES_TEXT = {
+  up: "下雨→<b>關閉全部上捲揚</b>（條件1）\n沒下雨且區溫＜20°C→<b>關閉</b>對應側（條件2）\n沒下雨且風速＞5 m/s→<b>關閉</b>迎風面（條件3）\n環控值超標＋沒下雨＋風＜5＋溫＞20→<b>開啟</b>（位置＜50% 才開）",
+  down: "下雨→<b>關閉</b>迎風側（風＞10 全閉／≤10 半閉；條件1）\n沒下雨且區溫＜27→全閉、＜25→半閉（條件2）\n沒下雨且風＞10→全閉迎風、＞7→半閉（條件3）\n環控值超標＋沒下雨＋風向守衛過＋溫＞25/27→第1段<b>全開</b>／第2段<b>半開</b>",
+};
+
+const STYLES = `
+  .causal-card{
+    --fs:clamp(15px,3.6cqw,20px);
+    --green:#1f883d;--amber:#c2810a;--red:#d93a3a;
+    --card-bg:#ffffff;--text:#15262e;--sec:#51636c;
+    --divider:rgba(20,40,50,.1);--primary:#0a6ed1;--sub-bg:#eef1f3;
+    --track:#d7dee3;--gh-bg:#f4f7f8;--wall:#b9c6cd;
+    container-type:inline-size;position:relative;display:block;width:100%;box-sizing:border-box;
+    padding:15px 17px 11px;border-radius:16px;background:var(--card-bg);color:var(--text);
+    border:1px solid var(--divider);box-shadow:0 2px 6px rgba(20,40,50,.12);
+    font-family:var(--paper-font-body1_-_font-family,"Noto Sans TC","Microsoft JhengHei",-apple-system,system-ui,sans-serif)}
+  .causal-card *{box-sizing:border-box}
+  .causal-card.theme-dark{
+    --green:oklch(77% 0.17 162);--amber:oklch(83% 0.15 85);--red:oklch(71% 0.19 25);
+    --card-bg:oklch(20% 0.025 255);--text:oklch(96% 0.01 255);--sec:oklch(80% 0.025 255);
+    --divider:oklch(31% 0.03 255);--primary:oklch(76% 0.135 235);--sub-bg:oklch(24% 0.025 255);
+    --track:oklch(33% 0.025 255);--gh-bg:oklch(22.5% 0.025 255);--wall:oklch(42% 0.03 255);
+    box-shadow:0 8px 28px rgba(0,0,0,.5)}
+
+  .hdr{display:flex;align-items:center;gap:9px;margin-bottom:9px}
+  .hdr .ico{width:calc(var(--fs)*1.25);height:calc(var(--fs)*1.25);color:var(--amber);flex:0 0 auto}
+  .hdr .title{font-size:calc(var(--fs)*1.12);font-weight:800;letter-spacing:.5px}
+  .hdr .sub{font-size:calc(var(--fs)*0.6);color:var(--sec);margin-top:2px}
+  .hdr .pills{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .hp{font-size:calc(var(--fs)*0.6);font-weight:700;padding:3px 9px;border-radius:999px;white-space:nowrap}
+  .hp.auto{background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--green)}
+  .causal-card.theme-dark .hp.auto{background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--sec)}
+  .hp.idle{background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--sec)}
+
+  .verdict{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;border-radius:11px;padding:8px 12px;margin-bottom:10px;font-size:calc(var(--fs)*0.76);font-weight:800;background:color-mix(in srgb,var(--red) 10%,transparent);border:1px solid color-mix(in srgb,var(--red) 30%,transparent);color:var(--red)}
+  .verdict.ok{background:color-mix(in srgb,var(--green) 10%,transparent);border-color:color-mix(in srgb,var(--green) 30%,transparent);color:var(--green)}
+  .verdict.partial{background:color-mix(in srgb,var(--amber) 12%,transparent);border-color:color-mix(in srgb,var(--amber) 32%,transparent);color:var(--amber)}
+  .causal-card.theme-dark .verdict.ok{background:color-mix(in srgb,var(--text) 7%,transparent);border-color:var(--divider);color:var(--sec)}
+  .verdict .v-sub{font-weight:600;color:var(--sec);font-size:calc(var(--fs)*0.64);width:100%}
+
+  .plan-scroll{overflow-x:auto;margin-bottom:8px}
+  svg.plan{width:100%;min-width:360px;height:auto;display:block;font-family:inherit}
+  .gh{fill:var(--gh-bg);stroke:var(--wall);stroke-width:2.5}
+  .strip-track{fill:var(--track)}
+  .strip-ghost{fill:color-mix(in srgb,var(--text) 5%,transparent)}
+  .strip-fill{transition:width .5s cubic-bezier(.2,.8,.2,1),height .5s cubic-bezier(.2,.8,.2,1)}
+  .strip-hit{fill:transparent;cursor:pointer}
+  .strip-frame{stroke:transparent;stroke-width:1.5;fill:none}
+  .strip-hit:focus{outline:none}
+  .strip-hit:focus-visible + .strip-frame{stroke:var(--primary);stroke-width:2}
+  .strip-lbl{font-size:12px;font-weight:800;fill:var(--text);pointer-events:none}
+  .strip-pos{font-size:11px;font-weight:700;fill:var(--sec);pointer-events:none}
+  .strip-meta{font-size:9.5px;font-weight:700;pointer-events:none}
+  .side-lbl{font-size:13px;font-weight:800;fill:var(--sec);pointer-events:none}
+  .zone-chip{fill:color-mix(in srgb,var(--text) 4%,transparent);stroke:var(--divider);stroke-width:1}
+  .zone-t{font-size:12px;font-weight:800;fill:var(--text);pointer-events:none}
+  .zone-v{font-size:10px;pointer-events:none}
+  .wx-t{font-size:11.5px;font-weight:700;fill:var(--text);pointer-events:none}
+  .wx-s{font-size:10.5px;fill:var(--sec);pointer-events:none}
+  .compass-t{font-size:12.5px;font-weight:800;fill:var(--sec);pointer-events:none}
+  .ghost-lbl{font-size:9.5px;fill:var(--sec);opacity:.65;pointer-events:none}
+
+  .detail{border:1px solid var(--divider);border-radius:12px;padding:10px 12px;background:color-mix(in srgb,var(--primary) 4%,transparent);font-size:calc(var(--fs)*0.7);margin-bottom:10px;display:none}
+  .detail.show{display:block}
+  .detail .d-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:7px}
+  .detail .d-name{font-weight:800;font-size:calc(var(--fs)*0.86)}
+  .detail .d-body{color:var(--sec);line-height:1.6}
+  .detail .d-body b{color:var(--text)}
+  .detail .chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
+  .chip{font-size:calc(var(--fs)*0.6);font-weight:700;padding:2.5px 9px;border-radius:999px;background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--sec)}
+  .chip.ok{background:color-mix(in srgb,var(--green) 13%,transparent);color:var(--green)}
+  .chip.no{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
+  .chip.wn{background:color-mix(in srgb,var(--amber) 15%,transparent);color:var(--amber)}
+  .causal-card.theme-dark .chip.ok{background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--sec)}
+  .inf-badge{font-size:calc(var(--fs)*0.55);font-weight:800;padding:1.5px 7px;border-radius:999px;background:color-mix(in srgb,var(--primary) 14%,transparent);color:var(--primary)}
+  .fact-badge{font-size:calc(var(--fs)*0.55);font-weight:800;padding:1.5px 7px;border-radius:999px;background:color-mix(in srgb,var(--amber) 15%,transparent);color:var(--amber)}
+
+  .feed{display:flex;flex-direction:column;gap:2px;margin-bottom:9px}
+  .feed-row{display:grid;grid-template-columns:auto 1fr;gap:9px;align-items:baseline;padding:5px 8px;border-radius:8px;font-size:calc(var(--fs)*0.68)}
+  .feed-row:nth-child(odd){background:color-mix(in srgb,var(--text) 3%,transparent)}
+  .feed-row .f-t{font-weight:800;color:var(--sec);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .feed-row .f-a{font-weight:700}
+  .feed-row .f-n{display:block;color:var(--sec);font-size:.9em;margin-top:1px}
+
+  details{margin-top:4px;border-top:1px solid var(--divider);padding-top:6px}
+  summary{cursor:pointer;font-size:calc(var(--fs)*0.62);color:var(--sec);list-style:none;font-weight:700}
+  summary::-webkit-details-marker{display:none}
+  summary::before{content:"▸ ";color:var(--primary)}
+  .more{font-size:calc(var(--fs)*0.6);color:var(--sec);line-height:1.6;margin-top:5px;white-space:pre-line}
+  .more b{color:var(--text)}
+
+  .drawer{margin-top:9px;border:1px solid var(--divider);border-radius:10px;overflow:hidden;padding:0}
+  .drawer > summary{display:flex;align-items:center;gap:7px;padding:8px 11px;cursor:pointer;list-style:none;font-size:calc(var(--fs)*0.64);font-weight:800;color:var(--text);background:color-mix(in srgb,var(--text) 3%,transparent)}
+  .drawer > summary::-webkit-details-marker{display:none}
+  .drawer > summary::before{content:none}
+  .drawer .d-sub{font-weight:600;opacity:.62;font-size:.86em}
+  .drawer .chev{margin-left:auto;color:var(--sec);font-size:.95em;line-height:1}
+  .drawer .chev::before{content:"▸"}
+  .drawer[open] .chev::before{content:"▾"}
+  .drawer .feed{margin:0;padding:7px 9px 9px}
+  .drawer:not([open]) .feed{display:none}
+
+  .honesty{margin-top:8px;font-size:calc(var(--fs)*0.57);color:var(--sec);line-height:1.5;border-top:1px dashed var(--divider);padding-top:7px}
+
+  @keyframes rain-fall{0%{transform:translateY(0);opacity:0}12%{opacity:.6}85%{opacity:.5}100%{transform:translateY(532px);opacity:0}}
+  .raindrop{animation:rain-fall 1.15s linear infinite}
+  @keyframes chip-drop-fall{0%{transform:translateY(0);opacity:0}25%{opacity:.9}100%{transform:translateY(13px);opacity:0}}
+  .chip-drop{animation:chip-drop-fall .95s linear infinite}
+  @keyframes sun-pulse{0%,100%{opacity:1}50%{opacity:.72}}
+  .sun-core{animation:sun-pulse 3.2s ease-in-out infinite}
+  @media (prefers-reduced-motion:reduce){.raindrop,.chip-drop,.sun-core{animation:none !important}.raindrop{opacity:.5}}
+`;
+
+export class UninusGreenhouseRollupCausalCard extends HTMLElement {
+  constructor() {
+    super();
+    this._config = normalizeConfig({});
+    this._hass = null;
+    this._selSide = null;
+    this._vm = null;
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>${STYLES}</style><div class="causal-card" part="card"></div>`;
+    this._cardEl = root.querySelector(".causal-card");
+  }
+
+  setConfig(config) {
+    this._config = normalizeConfig(config);
+    this._selSide = null;
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._render();
+  }
+
+  getCardSize() {
+    return 6;
+  }
+  static getConfigElement() {
+    return document.createElement("uninus-greenhouse-rollup-causal-card-editor");
+  }
+  static getStubConfig() {
+    return getStubConfig();
+  }
+  connectedCallback() {
+    this._render();
+  }
+
+  // True when HA is currently dark: measure luminance of a theme background
+  // variable (inherited from HA, works with any theme), fall back to system pref.
+  _haDark() {
+    try {
+      const rootStyle = getComputedStyle(document.documentElement);
+      let v =
+        rootStyle.getPropertyValue("--card-background-color").trim() ||
+        getComputedStyle(this).getPropertyValue("--card-background-color").trim() ||
+        rootStyle.getPropertyValue("--primary-background-color").trim();
+      if (!v) return window.matchMedia("(prefers-color-scheme: dark)").matches;
+      let r, g, b;
+      if (v[0] === "#") {
+        if (v.length >= 7) { r = parseInt(v.slice(1, 3), 16); g = parseInt(v.slice(3, 5), 16); b = parseInt(v.slice(5, 7), 16); }
+        else if (v.length >= 4) { r = parseInt(v[1] + v[1], 16); g = parseInt(v[2] + v[2], 16); b = parseInt(v[3] + v[3], 16); }
+      } else {
+        const m = v.match(/[\d.]+/g);
+        if (m && m.length >= 3) { r = +m[0]; g = +m[1]; b = +m[2]; }
+      }
+      if (r == null || isNaN(r) || isNaN(g) || isNaN(b)) return window.matchMedia("(prefers-color-scheme: dark)").matches;
+      return (0.299 * r + 0.587 * g + 0.114 * b) / 255 < 0.5;
+    } catch (e) {
+      return window.matchMedia("(prefers-color-scheme: dark)").matches;
+    }
+  }
+  _resolveThemeClass() {
+    if (this._config.theme === "dark") return "theme-dark";
+    if (this._config.theme === "light") return "theme-light";
+    return this._haDark() ? "theme-dark" : "theme-light";
+  }
+
+  _render() {
+    if (!this._cardEl) return;
+    const vm = resolveRollup(this._hass, this._config);
+    this._vm = vm;
+    const level = this._config.level;
+    this._cardEl.className = "causal-card " + this._resolveThemeClass();
+    this._cardEl.innerHTML =
+      this._header(vm, level) +
+      this._verdict(vm, level) +
+      '<div class="plan-scroll">' + this._plan(vm, level) + "</div>" +
+      this._detail(vm, level) +
+      this._feed(vm, level) +
+      (this._config.show_rules ? this._rules(level) : "") +
+      this._honesty();
+    this._wire();
+  }
+
+  _wire() {
+    this._cardEl.querySelectorAll("[data-side]").forEach((g) => {
+      const hit = g.querySelector(".strip-hit");
+      if (!hit) return;
+      const act = () => {
+        this._selSide = this._selSide === g.dataset.side ? null : g.dataset.side;
+        this._render();
+      };
+      hit.addEventListener("click", act);
+      hit.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(); }
+      });
+    });
+  }
+
+  _header(vm, level) {
+    const title = this._config.title || (level === "up" ? "上捲揚因果卡" : "下捲揚因果卡");
+    const auto = vm.auto[level];
+    const sub = (vm.snapshot ? vm.snapshot + " 快照 · " : "即時 · ") + (level === "up" ? "屋簷側 4 面" : "側牆 4 面");
+    return (
+      '<div class="hdr"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="3" rx="1"/><path d="M6 6.5v8.5h12V6.5"/><path d="M6 9.5h12M6 12.5h12"/><path d="M12 15v3.4"/><circle cx="12" cy="19.6" r="1.1"/></svg>' +
+      "<div><div class=\"title\">" + esc(title) + '</div><div class="sub">' + esc(sub) + "</div></div>" +
+      '<span class="pills"><span class="hp auto">自動 ' + auto.on + "/" + auto.total + '</span><span class="hp idle">唯讀</span></span></div>'
+    );
+  }
+
+  _verdict(vm, level) {
+    const v = computeVerdict(level, vm);
+    const ico = v.st === "blocked" ? "⛔" : v.st === "partial" ? "⚠" : "✅";
+    const cls = v.st === "ok" ? "ok" : v.st === "partial" ? "partial" : "";
+    return '<div class="verdict ' + cls + '"><span>' + ico + " " + esc(v.head) + '</span><span class="v-sub">' + esc(v.sub) + "</span></div>";
+  }
+
+  _stripColor(c) {
+    if (c.state === "open") return "var(--green)";
+    if (c.state === "opening" || c.state === "closing") return "var(--amber)";
+    return "var(--track)";
+  }
+  _provBadge(p) {
+    if (p === "inferred") return '<tspan fill="var(--primary)">推定</tspan>';
+    if (p === "fact") return '<tspan fill="var(--amber)">事實</tspan>';
+    return '<tspan fill="var(--sec)">無法推定</tspan>';
+  }
+
+  _hStrip(vm, level, side, x, y, w, active, labelSide) {
+    const other = level === "up" ? "down" : "up";
+    const c = vm.covers[level][side];
+    const ghost = vm.covers[other][side];
+    if (!active) {
+      return (
+        '<g aria-hidden="true"><rect class="strip-ghost" x="' + x + '" y="' + y + '" width="' + w + '" height="' + ST + '" rx="3"/>' +
+        '<text class="ghost-lbl" x="' + (x + w / 2) + '" y="' + (labelSide === "above" ? y - 4 : y + ST + 10) + '" text-anchor="middle">' + esc(ghost.name) + "（" + (ghost.pos === null ? "—" : ghost.pos + "%") + "）</text></g>"
+      );
+    }
+    const posTxt = c.pos === null ? "—" : c.pos + "%";
+    const fillW = c.pos === null ? 0 : (Math.max(0, Math.min(100, c.pos)) / 100) * w;
+    const cy = labelSide === "above" ? y - 5 : y + ST + 12;
+    const aria = c.name + "捲揚 " + posTxt + " " + (c.state === "open" ? "已開啟" : "已關閉") + "，點擊查看因果";
+    return (
+      '<g data-side="' + side + '">' +
+      '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 3) + '" y="' + (y - 4) + '" width="' + (w + 6) + '" height="' + (ST + 8) + '" rx="4"><title>' + esc(aria) + "</title></rect>" +
+      '<rect class="strip-track" x="' + x + '" y="' + y + '" width="' + w + '" height="' + ST + '" rx="3"/>' +
+      (fillW > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + fillW.toFixed(1) + '" height="' + ST + '" rx="3" fill="' + this._stripColor(c) + '"/>' : "") +
+      '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (w + 4) + '" height="' + (ST + 4) + '" rx="4"/>' +
+      '<text class="strip-lbl" x="' + (x + w / 2) + '" y="' + cy + '" text-anchor="middle">' + esc(c.name) + "</text>" +
+      '<text class="strip-pos" x="' + (x + w + 8) + '" y="' + (y + ST - 1) + '">' + posTxt + "</text>" +
+      '<text class="strip-meta" x="' + (x + w + 8) + '" y="' + (y + ST + 10) + '">' + this._provBadge(c.prov) + "</text></g>"
+    );
+  }
+
+  _vStrip(vm, level, side, x, y, h, active, labelSide) {
+    const other = level === "up" ? "down" : "up";
+    const c = vm.covers[level][side];
+    const ghost = vm.covers[other][side];
+    if (!active) {
+      return (
+        '<g aria-hidden="true"><rect class="strip-ghost" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + h + '" rx="3"/>' +
+        '<text class="ghost-lbl" x="' + (labelSide === "left" ? x - 5 : x + ST + 5) + '" y="' + (y + h / 2) + '" text-anchor="' + (labelSide === "left" ? "end" : "start") + '" dominant-baseline="middle">' + esc(ghost.name) + " " + (ghost.pos === null ? "—" : ghost.pos + "%") + "</text></g>"
+      );
+    }
+    const posTxt = c.pos === null ? "—" : c.pos + "%";
+    const fillH = c.pos === null ? 0 : (Math.max(0, Math.min(100, c.pos)) / 100) * h;
+    const anchor = labelSide === "left" ? "end" : "start";
+    const lx = labelSide === "left" ? x - 6 : x + ST + 6;
+    const aria = c.name + "捲揚 " + posTxt + " " + (c.state === "open" ? "已開啟" : "已關閉") + "，點擊查看因果";
+    return (
+      '<g data-side="' + side + '">' +
+      '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 4) + '" y="' + (y - 3) + '" width="' + (ST + 8) + '" height="' + (h + 6) + '" rx="4"><title>' + esc(aria) + "</title></rect>" +
+      '<rect class="strip-track" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + h + '" rx="3"/>' +
+      (fillH > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + fillH.toFixed(1) + '" rx="3" fill="' + this._stripColor(c) + '"/>' : "") +
+      '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (ST + 4) + '" height="' + (h + 4) + '" rx="4"/>' +
+      '<text class="strip-lbl" x="' + lx + '" y="' + (y + h / 2 - 6) + '" text-anchor="' + anchor + '">' + esc(c.name) + "</text>" +
+      '<text class="strip-pos" x="' + lx + '" y="' + (y + h / 2 + 7) + '" text-anchor="' + anchor + '">' + posTxt + "</text>" +
+      '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19) + '" text-anchor="' + anchor + '">' + this._provBadge(c.prov) + "</text></g>"
+    );
+  }
+
+  _zoneChip(vm, level, x, y, w, z) {
+    const gateOk = level === "up" ? (z.t !== null && vm.th.upLow !== null && z.t >= vm.th.upLow) : (z.t !== null && vm.th.s1Low !== null && z.t >= vm.th.s1Low);
+    const col = gateOk ? "var(--green)" : "var(--red)";
+    return (
+      '<g><rect class="zone-chip" x="' + x + '" y="' + y + '" width="' + w + '" height="36" rx="8"/>' +
+      '<text class="zone-t" x="' + (x + 9) + '" y="' + (y + 15) + '">' + esc(z.label) + "</text>" +
+      '<rect x="' + (x + 7) + '" y="' + (y + 18) + '" width="44" height="15" rx="7.5" fill="' + col + '"/>' +
+      '<text x="' + (x + 29) + '" y="' + (y + 29) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:10px;font-weight:800">' + (z.t === null ? "—" : z.t + "°C") + "</text>" +
+      '<text class="zone-v" x="' + (x + 57) + '" y="' + (y + 29) + '" fill="var(--sec)">' + (z.h === null ? "—" : z.h + "%") + "</text></g>"
+    );
+  }
+
+  _weatherIcon(cx, cy, raining) {
+    if (raining) {
+      return (
+        "<g>" +
+        '<ellipse cx="' + cx + '" cy="' + (cy - 4) + '" rx="15" ry="9.5" fill="#a9bcc9"/>' +
+        '<circle cx="' + (cx - 9) + '" cy="' + cy + '" r="7.5" fill="#a9bcc9"/>' +
+        '<circle cx="' + (cx + 9) + '" cy="' + cy + '" r="7.5" fill="#a9bcc9"/>' +
+        '<rect x="' + (cx - 9) + '" y="' + (cy - 4) + '" width="18" height="9" fill="#a9bcc9"/>' +
+        '<line class="chip-drop" x1="' + (cx - 6) + '" y1="' + (cy + 8) + '" x2="' + (cx - 7) + '" y2="' + (cy + 14) + '" stroke="#6fb0d6" stroke-width="2.2" stroke-linecap="round" style="animation-delay:0s"/>' +
+        '<line class="chip-drop" x1="' + cx + '" y1="' + (cy + 8) + '" x2="' + (cx - 1) + '" y2="' + (cy + 14) + '" stroke="#6fb0d6" stroke-width="2.2" stroke-linecap="round" style="animation-delay:0.35s"/>' +
+        '<line class="chip-drop" x1="' + (cx + 6) + '" y1="' + (cy + 8) + '" x2="' + (cx + 5) + '" y2="' + (cy + 14) + '" stroke="#6fb0d6" stroke-width="2.2" stroke-linecap="round" style="animation-delay:0.7s"/>' +
+        "</g>"
+      );
+    }
+    let rays = "";
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const x1 = cx + Math.cos(a) * 11, y1 = cy + Math.sin(a) * 11;
+      const x2 = cx + Math.cos(a) * 15, y2 = cy + Math.sin(a) * 15;
+      rays += '<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '"/>';
+    }
+    return '<g><circle class="sun-core" cx="' + cx + '" cy="' + cy + '" r="8" fill="#f0b429"/><g stroke="#f0b429" stroke-width="2" stroke-linecap="round">' + rays + "</g></g>";
+  }
+
+  _sideLbl(vm, level, side, x, y, anchor) {
+    const w = windwardSides(level, vm).includes(side);
+    return '<text class="side-lbl" x="' + x + '" y="' + y + '" text-anchor="' + anchor + '"' + (w ? ' style="fill:var(--amber)"' : "") + ">" + esc(side) + (w ? "·迎風" : "") + "</text>";
+  }
+
+  _windwardGlows(vm, level) {
+    return windwardSides(level, vm)
+      .map((s) => {
+        const b = GLOW_BANDS[s];
+        if (!b) return "";
+        return '<rect x="' + b[0] + '" y="' + b[1] + '" width="' + b[2] + '" height="' + b[3] + '" rx="10" fill="color-mix(in srgb, var(--amber) 13%, transparent)"/>';
+      })
+      .join("");
+  }
+
+  _plan(vm, level) {
+    const p = [];
+    const up = level === "up";
+    p.push('<rect class="gh" x="' + GH.x + '" y="' + GH.y + '" width="' + GH.w + '" height="' + GH.h + '" rx="16"/>');
+    p.push(this._windwardGlows(vm, level));
+    p.push('<text class="side-lbl" x="' + (GH.x + GH.w / 2) + '" y="' + (GH.y + GH.h / 2 - 6) + '" text-anchor="middle">溫室（俯視示意）</text>');
+    p.push('<text class="wx-s" x="' + (GH.x + GH.w / 2) + '" y="' + (GH.y + GH.h / 2 + 12) + '" text-anchor="middle">' + (up ? "實條＝上捲揚（屋簷）" : "實條＝下捲揚（側牆）") + " · 淡軌＝另一層參考</text>");
+    // compass
+    p.push('<g><circle cx="66" cy="66" r="24" fill="none" stroke="var(--divider)" stroke-width="1.5"/><path d="M66 48 L60 66 L66 62 L72 66 Z" fill="var(--red)"/><text class="compass-t" x="66" y="42" text-anchor="middle">北</text></g>');
+    // Fixed semantic slots: OUTER = 上捲揚 (eaves), INNER = 下捲揚 (side wall).
+    p.push(this._hStrip(vm, level, "北", 190, 82, 380, up, "above"));
+    p.push(this._hStrip(vm, level, "北", 190, 106, 380, !up, "below"));
+    p.push(this._sideLbl(vm, level, "北", 176, 99, "end"));
+    p.push(this._hStrip(vm, level, "南", 190, 436, 380, up, "below"));
+    p.push(this._hStrip(vm, level, "南", 190, 412, 380, !up, "above"));
+    p.push(this._sideLbl(vm, level, "南", 176, 429, "end"));
+    p.push(this._vStrip(vm, level, "西", 132, 140, 250, up, "left"));
+    p.push(this._vStrip(vm, level, "西", 156, 140, 250, !up, "right"));
+    p.push(this._sideLbl(vm, level, "西", 134, 122, "middle"));
+    p.push(this._vStrip(vm, level, "東", 620, 140, 250, up, "right"));
+    p.push(this._vStrip(vm, level, "東", 596, 140, 250, !up, "left"));
+    p.push(this._sideLbl(vm, level, "東", 626, 122, "middle"));
+    // zone chips (default 3 positions; extra zones reuse)
+    vm.zones.forEach((z, i) => {
+      const pos = ZONE_POS[i] || ZONE_POS[i % ZONE_POS.length];
+      p.push(this._zoneChip(vm, level, pos[0], pos[1], 140, z));
+    });
+    // weather + outdoor chip
+    const raining = vm.rain.raining;
+    p.push(
+      '<g><rect class="zone-chip" x="640" y="146" width="132" height="62" rx="9"/>' +
+        this._weatherIcon(666, 177, raining) +
+        '<text class="wx-t" x="690" y="163">戶外站</text>' +
+        '<text class="wx-s" x="690" y="178">' + (vm.out.t === null ? "—" : vm.out.t + "°C") + " · " + (vm.out.h === null ? "—" : vm.out.h + "%") + "</text>" +
+        '<rect x="686" y="184" width="48" height="17" rx="8.5" fill="' + (raining ? "var(--red)" : "var(--green)") + '"/>' +
+        '<text x="710" y="196.5" text-anchor="middle" fill="var(--card-bg)" style="font-size:10px;font-weight:800">' + esc(vm.rain.text) + "</text>" +
+        (vm.rain.mismatch ? '<text x="739" y="196.5" fill="var(--amber)" style="font-size:10px;font-weight:800">⚠</text>' : "") + "</g>"
+    );
+    // wind arrow (windward side, pointing inward), thickness ∝ wind speed
+    const windCol = this._windCol(vm, level);
+    const windMs = vm.wind.ms === null ? 0 : vm.wind.ms;
+    const sw = Math.min(2 + windMs * 0.42, 9);
+    const A = WIND_ARROWS[vm.wind.dir] || WIND_ARROWS["東"];
+    const Hx = A.h[0], Hy = A.h[1], Tx = A.t[0], Ty = A.t[1];
+    const wdx = Hx - Tx, wdy = Hy - Ty, wlen = Math.hypot(wdx, wdy) || 1;
+    const wux = wdx / wlen, wuy = wdy / wlen, wpx = -wuy, wpy = wux;
+    const headLen = sw * 1.7, headHalf = sw * 1.05;
+    const bx = Hx - wux * headLen, by = Hy - wuy * headLen;
+    p.push('<path d="M' + Tx + " " + Ty + " L" + bx.toFixed(1) + " " + by.toFixed(1) + '" stroke="' + windCol + '" stroke-width="' + sw.toFixed(2) + '" stroke-linecap="round"/>');
+    p.push('<path d="M' + Hx + " " + Hy + " L" + (bx + wpx * headHalf).toFixed(1) + " " + (by + wpy * headHalf).toFixed(1) + " L" + (bx - wpx * headHalf).toFixed(1) + " " + (by - wpy * headHalf).toFixed(1) + ' Z" fill="' + windCol + '"/>');
+    // wind-speed capsule beside the shaft (offset clear of the same-colour shaft)
+    const mx = (Tx + bx) / 2, my = (Ty + by) / 2;
+    const off = 12 + sw * 0.5;
+    const o1x = mx + wpx * off, o1y = my + wpy * off, o2x = mx - wpx * off, o2y = my - wpy * off;
+    const uiScore = (px, py) => Math.min(Math.hypot(px - 713, py - 58), Math.hypot(px - 66, py - 66), Math.hypot(px - 706, py - 177));
+    const useO1 = uiScore(o1x, o1y) >= uiScore(o2x, o2y);
+    const lx = useO1 ? o1x : o2x, ly = useO1 ? o1y : o2y;
+    const numTxt = vm.wind.ms === null ? "—" : vm.wind.ms.toFixed(1);
+    p.push('<g><rect x="' + (lx - 26).toFixed(1) + '" y="' + (ly - 9).toFixed(1) + '" width="52" height="18" rx="9" fill="' + windCol + '"/>' +
+      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 4.5).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:12px;font-weight:800">' + numTxt + '<tspan style="font-size:9px;font-weight:700"> m/s</tspan></text></g>');
+    // rain overlay
+    if (raining) {
+      const drops = [];
+      for (let i = 0; i < 15; i++) {
+        const x = 16 + ((i * 53) % 748);
+        const delay = ((i * 0.19) % 1.15).toFixed(2);
+        const len = 9 + (i % 3) * 3;
+        drops.push('<line class="raindrop" x1="' + x + '" y1="-14" x2="' + (x - 2) + '" y2="' + (-14 + len) + '" stroke="#6fb0d6" stroke-width="1.6" stroke-linecap="round" style="animation-delay:' + delay + 's"/>');
+      }
+      p.push('<g class="rain-overlay" aria-hidden="true">' + drops.join("") + "</g>");
+    }
+    return '<svg class="plan" viewBox="0 0 780 512" role="img" aria-label="溫室俯視圖與' + (up ? "上" : "下") + '捲揚狀態">' + p.join("") + "</svg>";
+  }
+
+  _windCol(vm, level) {
+    if (vm.wind.ms === null) return "var(--sec)";
+    const over = level === "up" ? (vm.th.upWind !== null && vm.wind.ms >= vm.th.upWind) : (vm.th.s1Wind !== null && vm.wind.ms >= vm.th.s1Wind);
+    return over ? "var(--red)" : "var(--green)";
+  }
+
+  _detail(vm, level) {
+    if (!this._selSide) return "";
+    const c = vm.covers[level][this._selSide];
+    if (!c) return "";
+    const gs = sideGates(level, this._selSide, vm);
+    const provChip = c.prov === "inferred" ? '<span class="inf-badge">推定</span>' : c.prov === "fact" ? '<span class="fact-badge">事實</span>' : "";
+    const stateChip = c.state === "open" ? '<span class="chip ok">已開啟</span>' : c.state === "closed" ? '<span class="chip">已關閉</span>' : '<span class="chip">' + esc(c.state) + "</span>";
+    return (
+      '<div class="detail show"><div class="d-head"><span class="d-name">' + esc(c.name) + "捲揚</span>" + stateChip +
+      '<span class="chip">' + (c.pos === null ? "—" : c.pos + "%") + " · 估算</span>" +
+      (c.changed ? '<span class="chip">狀態變更 ' + esc(c.changed) + "</span>" : "") + provChip + "</div>" +
+      '<div class="d-body">此側開啟閘門：</div><div class="chips">' +
+      gs.map((g) => '<span class="chip ' + (g.ok ? (g.warn ? "wn" : "ok") : "no") + '">' + (g.ok ? (g.warn ? "⚠" : "✓") : "✗") + " " + esc(g.k) + " " + esc(g.txt) + "</span>").join("") + "</div>" +
+      '<div class="d-body">最後動作：<b>無法推定</b> — ' + esc(c.provNote) + "</div></div>"
+    );
+  }
+
+  _feed(vm, level) {
+    const rows = (vm.feed[level] || []).map(
+      (f) =>
+        '<div class="feed-row"><span class="f-t">' + esc(f.t) + '</span><span><span class="f-a">' + esc(f.a) + "</span>" +
+        (f.inf ? ' <span class="inf-badge">推定</span>' : "") + '<span class="f-n">' + esc(f.n) + "</span></span></div>"
+    );
+    const body = rows.length ? rows.join("") : '<div class="feed-row"><span class="f-t">—</span><span><span class="f-a">無最近觸發記錄</span><span class="f-n">feed 為 best-effort（僅最近觸發時間）· 待迭代</span></span></div>';
+    return (
+      '<details class="drawer"><summary><span>最近動作</span><span class="d-sub">觸發時間＝事實；關聯＝推定</span><span class="chev" aria-hidden="true"></span></summary><div class="feed">' + body + "</div></details>"
+    );
+  }
+
+  _rules(level) {
+    return "<details><summary>規則</summary><div class=\"more\">" + RULES_TEXT[level] + "</div></details>";
+  }
+
+  _honesty() {
+    return '<div class="honesty">本卡唯讀：不執行開／停／關。位置為 cover 回報估算（未校正）；溯源 v1 未接通（誠實顯示無法推定）；最近動作 feed 為 best-effort（僅最近觸發）；俯視為示意圖，非實際尺寸。自動化開關／門檻調整在參數頁。</div>';
+  }
+}

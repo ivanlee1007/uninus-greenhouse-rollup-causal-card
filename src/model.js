@@ -1,0 +1,455 @@
+// UNiNUS Greenhouse Rollup Causal Card — model / pure logic.
+//
+// Read-only v1. Turns (hass.states, config) into a view model for the V4 unified
+// card: 8 roll-up covers (up/down × N/E/S/W), outdoor wind/rain, three zone
+// temp/humidity capsules, gate thresholds, and a causal verdict.
+//
+// Domain logic (wind-direction mapping, windward sides, gate verdict, per-side
+// gates) lives here as PURE functions over the view model so it is unit-testable
+// without Home Assistant. resolveRollup() is the thin hass adapter on top.
+//
+// BEST-EFFORT / FLAGGED FOR ITERATION (v1):
+//   - Cover provenance (fact / inferred / unknown): v1 reports "unknown"
+//     honestly. Reliable provenance needs the roll-up integration's internal
+//     target state or automation trigger history; deferred.
+//   - Recent-action feed: v1 reads each roll-up automation's `last_triggered`
+//     (most-recent trigger only — HA keeps no per-automation history attribute),
+//     so the feed shows the latest trigger per automation with an "inferred"
+//     causal note. Full causal feed deferred.
+
+export const SIDES = Object.freeze(["北", "東", "南", "西"]);
+
+// Opening guard per side (which wind directions put a side "into the wind").
+export const TRIOS = Object.freeze({
+  北: ["北", "東北", "西北"],
+  東: ["東", "東北", "東南"],
+  南: ["南", "東南", "西南"],
+  西: ["西", "西北", "西南"],
+});
+
+// Strong-wind CLOSE targets (condition 3). Differs from TRIOS — kept faithful to
+// the deployed automation configuration.
+export const WIND_CLOSE_MAP = Object.freeze({
+  北: ["北", "西北"],
+  南: ["南", "東南", "西南"],
+  東: ["東", "東北", "東南"],
+  西: ["西", "西北", "西南"],
+});
+
+// side (Chinese) → config key suffix (English).
+export const SIDE_KEY = Object.freeze({ 北: "north", 東: "east", 南: "south", 西: "west" });
+
+// wind_dir sensor text → canonical 8-direction key. Handles the zh-Hant sensor
+// plus common English/abbreviated bearings as a fallback.
+const DIR_MAP = Object.freeze({
+  北: "北", 東北: "東北", 東: "東", 東南: "東南", 南: "南", 西南: "西南", 西: "西", 西北: "西北",
+  N: "北", NNE: "北", NNW: "北", NE: "東北", ENE: "東北", E: "東", ESE: "東",
+  SE: "東南", SSE: "南", S: "南", SSW: "南", SW: "西南", WSW: "西", W: "西", WNW: "西", NW: "西北",
+});
+
+export function windDirToKey(text) {
+  const t = String(text == null ? "" : text).trim();
+  if (!t) return "東";
+  if (DIR_MAP[t]) return DIR_MAP[t];
+  const upper = t.toUpperCase();
+  if (DIR_MAP[upper]) return DIR_MAP[upper];
+  return "東";
+}
+
+export const THEME_OPTIONS = Object.freeze([
+  { value: "auto", label: "自動跟隨 HA 主題" },
+  { value: "light", label: "亮色" },
+  { value: "dark", label: "暗色" },
+]);
+
+const ENTITY_PATTERN = /^[a-z_]+\.[a-z0-9_]+$/;
+
+function isEntity(v) {
+  return typeof v === "string" && ENTITY_PATTERN.test(v.trim());
+}
+function str(v, fallback = "") {
+  return typeof v === "string" && v.trim() ? v.trim() : fallback;
+}
+function bool(v, fallback) {
+  return typeof v === "boolean" ? v : fallback;
+}
+function num(v, fallback = null) {
+  if (v === null || v === undefined || v === "") return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+// Default entity map — the deployed 靜安溫室 entities (researched 2026-12-18).
+// Every key is overridable in the card editor; defaults match the live instance.
+export const DEFAULT_CONFIG = Object.freeze({
+  type: "custom:uninus-greenhouse-rollup-causal-card",
+  title: "",
+  theme: "auto",
+  level: "up", // 'up' | 'down' — one instance per level (two on the dashboard)
+
+  cover: Object.freeze({
+    up_north: "cover.bei_shang_juan_yang",
+    up_east: "cover.dong_shang_juan_yang",
+    up_south: "cover.nan_shang_juan_yang",
+    up_west: "cover.xi_shang_juan_yang",
+    down_north: "cover.bei_xia_juan_yang",
+    down_east: "cover.dong_xia_juan_yang",
+    down_south: "cover.nan_xia_juan_yang",
+    down_west: "cover.xi_xia_juan_yang",
+  }),
+  pos: Object.freeze({
+    up_north: "input_number.up_lift_position_n",
+    up_east: "input_number.up_lift_position_e",
+    up_south: "input_number.up_lift_position_s",
+    up_west: "input_number.up_lift_position_w",
+    down_north: "input_number.down_lift_position_n",
+    down_east: "input_number.down_lift_position_e",
+    down_south: "input_number.down_lift_position_s",
+    down_west: "input_number.down_lift_position_w",
+  }),
+
+  wind_speed: "sensor.uss_6490_z9s1_ws_wind_s_s_1",
+  wind_dir: "sensor.wind_dir",
+  rain_state: "sensor.rain_state",
+  rain_boolean: "input_boolean.xia_yu_zhuang_tai",
+  out_temp: "sensor.uss_6490_z9s1_ws_t_s_1",
+  out_humd: "sensor.uss_6490_z9s1_ws_h_s_1",
+
+  zones: Object.freeze([
+    Object.freeze({ key: "z1", label: "1區(北、西)", sides: Object.freeze(["北", "西"]), temp: "sensor.uss_5320_z1s1_air4_temp_s_1", humd: "sensor.uss_5320_z1s1_air4_humd_s_1" }),
+    Object.freeze({ key: "z3", label: "3區(東)", sides: Object.freeze(["東"]), temp: "sensor.uss_5320_z3s1_air4_temp_s_1", humd: "sensor.uss_5320_z3s1_air4_humd_s_1" }),
+    Object.freeze({ key: "z4", label: "4區(南)", sides: Object.freeze(["南"]), temp: "sensor.uss_5320_z4s1_air4_temp_s_1", humd: "sensor.uss_5320_z4s1_air4_humd_s_1" }),
+  ]),
+
+  th: Object.freeze({
+    up_wind: "input_number.up_lift_wind_th",
+    up_low_temp: "input_number.up_lift_low_temp_th",
+    s1_wind: "input_number.down_lift_s1_wind_th",
+    s2_wind: "input_number.down_lift_s2_wind_th",
+    s1_low_temp: "input_number.down_lift_s1_low_temp_th",
+    s2_low_temp: "input_number.down_lift_s2_low_temp_th",
+  }),
+
+  // Automation prefixes per level, for the (best-effort) recent-action feed and
+  // the auto on/total pill.
+  feed_prefixes: Object.freeze({
+    up: Object.freeze(["automation.up_lift_"]),
+    down: Object.freeze(["automation.down_lift_", "automation.xia_juan_yang_"]),
+  }),
+  feed_max: 3,
+  show_rules: true,
+});
+
+// Merge a user config over the defaults. Entity fields fall back to the default
+// when blank/invalid; zones are merged positionally (label/sides/text overridable).
+export function normalizeConfig(raw) {
+  const c = raw && typeof raw === "object" ? raw : {};
+  const pickEntity = (v, fallback) => (isEntity(v) ? v.trim() : fallback);
+  const cover = {};
+  const pos = {};
+  for (const level of ["up", "down"]) {
+    for (const side of SIDES) {
+      const k = SIDE_KEY[side];
+      cover[`${level}_${k}`] = pickEntity(c.cover?.[`${level}_${k}`], DEFAULT_CONFIG.cover[`${level}_${k}`]);
+      pos[`${level}_${k}`] = pickEntity(c.pos?.[`${level}_${k}`], DEFAULT_CONFIG.pos[`${level}_${k}`]);
+    }
+  }
+  const th = {};
+  for (const key of Object.keys(DEFAULT_CONFIG.th)) {
+    th[key] = pickEntity(c.th?.[key], DEFAULT_CONFIG.th[key]);
+  }
+  const zones = DEFAULT_CONFIG.zones.map((dz, i) => {
+    const uz = Array.isArray(c.zones) ? c.zones[i] : null;
+    const sides = Array.isArray(uz?.sides) && uz.sides.length ? uz.sides.filter((s) => SIDES.includes(s)) : [...dz.sides];
+    return {
+      key: str(uz?.key, dz.key),
+      label: str(uz?.label, dz.label),
+      sides: sides.length ? sides : [...dz.sides],
+      temp: pickEntity(uz?.temp, dz.temp),
+      humd: pickEntity(uz?.humd, dz.humd),
+    };
+  });
+  return {
+    type: DEFAULT_CONFIG.type,
+    title: str(c.title, ""),
+    theme: ["auto", "light", "dark"].includes(c.theme) ? c.theme : "auto",
+    level: c.level === "down" ? "down" : "up",
+    cover,
+    pos,
+    wind_speed: pickEntity(c.wind_speed, DEFAULT_CONFIG.wind_speed),
+    wind_dir: pickEntity(c.wind_dir, DEFAULT_CONFIG.wind_dir),
+    rain_state: pickEntity(c.rain_state, DEFAULT_CONFIG.rain_state),
+    rain_boolean: pickEntity(c.rain_boolean, DEFAULT_CONFIG.rain_boolean),
+    out_temp: pickEntity(c.out_temp, DEFAULT_CONFIG.out_temp),
+    out_humd: pickEntity(c.out_humd, DEFAULT_CONFIG.out_humd),
+    zones,
+    th,
+    feed_prefixes: DEFAULT_CONFIG.feed_prefixes,
+    feed_max: Math.max(1, Math.min(8, num(c.feed_max, DEFAULT_CONFIG.feed_max))),
+    show_rules: bool(c.show_rules, true),
+  };
+}
+
+export function getStubConfig() {
+  const c = normalizeConfig({});
+  return {
+    type: c.type,
+    title: c.title,
+    theme: c.theme,
+    level: c.level,
+    wind_speed: c.wind_speed,
+    wind_dir: c.wind_dir,
+    rain_state: c.rain_state,
+    rain_boolean: c.rain_boolean,
+    out_temp: c.out_temp,
+    out_humd: c.out_humd,
+    th: { ...c.th },
+  };
+}
+
+// ---- hass adapters ----
+function stateOf(states, id) {
+  const s = states?.[id];
+  return s && typeof s.state === "string" ? s.state : null;
+}
+function attrOf(states, id, attr) {
+  const s = states?.[id];
+  return s && s.attributes && typeof s.attributes === "object" ? s.attributes[attr] : undefined;
+}
+function numOf(states, id) {
+  const s = states?.[id];
+  if (!s) return null;
+  const n = Number(s.state);
+  return Number.isFinite(n) ? n : null;
+}
+function lastChangedOf(states, id) {
+  const s = states?.[id];
+  return s && typeof s.last_changed === "string" ? s.last_changed : null;
+}
+
+// Format an ISO timestamp as local HH:MM (24h). Returns "" when unparseable.
+export function fmtLocalTime(iso) {
+  if (!iso || typeof iso !== "string") return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// Format an ISO timestamp as a compact local "YYYY-MM-DD HH:MM" snapshot label.
+export function fmtLocalStamp(iso) {
+  if (!iso || typeof iso !== "string") return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// Classify a roll-up automation from its friendly_name / entity_id into a
+// short condition label used by the best-effort feed.
+export function classifyAutomation(entityId, friendly) {
+  const text = `${entityId} ${friendly || ""}`;
+  if (/下雨|雨時|rain|xia_yu/.test(text)) return "下雨關閉";
+  if (/低溫|low_temp|di_wen/.test(text)) return "低溫關閉";
+  if (/風太大|強風|wind|feng_tai_da/.test(text)) return "強風關閉";
+  if (/環控|huan_kong|condition_4|tiao_jian_4/.test(text) || /條件4|condition_4/.test(text)) return "環控開關";
+  if (/條件0|condition_0|啟用/.test(text)) return "啟用守衛";
+  return "自動化";
+}
+
+// ---- the resolver: hass.states + config → view model ----
+export function resolveRollup(hass, rawConfig) {
+  const cfg = normalizeConfig(rawConfig);
+  const states = hass && hass.states ? hass.states : {};
+
+  // Environment
+  const windMs = numOf(states, cfg.wind_speed);
+  const windDirText = (stateOf(states, cfg.wind_dir) || "東").trim();
+  const windDir = windDirToKey(windDirText);
+  const rainText = (stateOf(states, cfg.rain_state) || "沒下雨").trim();
+  const raining = rainText === "下雨中";
+  const rainBool = stateOf(states, cfg.rain_boolean);
+  const rainMismatch = rainBool === "on" && !raining;
+  const outT = numOf(states, cfg.out_temp);
+  const outH = numOf(states, cfg.out_humd);
+
+  // Zones
+  const zones = cfg.zones.map((z) => ({
+    key: z.key,
+    label: z.label,
+    sides: [...z.sides],
+    t: numOf(states, z.temp),
+    h: numOf(states, z.humd),
+  }));
+
+  // Thresholds
+  const th = {
+    upWind: numOf(states, cfg.th.up_wind),
+    upLow: numOf(states, cfg.th.up_low_temp),
+    s1Wind: numOf(states, cfg.th.s1_wind),
+    s2Wind: numOf(states, cfg.th.s2_wind),
+    s1Low: numOf(states, cfg.th.s1_low_temp),
+    s2Low: numOf(states, cfg.th.s2_low_temp),
+  };
+
+  // Covers (both levels; the card shows the active level solid, the other ghost)
+  const covers = { up: {}, down: {} };
+  for (const level of ["up", "down"]) {
+    for (const side of SIDES) {
+      const k = SIDE_KEY[side];
+      const coverId = cfg.cover[`${level}_${k}`];
+      const posId = cfg.pos[`${level}_${k}`];
+      const st = stateOf(states, coverId);
+      const cur = attrOf(states, coverId, "current_position");
+      const posNum = num(cur, null);
+      const posKnown = posNum !== null || numOf(states, posId) !== null;
+      covers[level][side] = {
+        id: coverId,
+        name: side + (level === "up" ? "上" : "下"),
+        state: st && ["open", "closed", "opening", "closing", "unavailable", "unknown"].includes(st) ? st : "unknown",
+        pos: posNum,
+        posKnown,
+        // v1 best-effort: provenance not yet wired (see header note).
+        prov: "unknown",
+        provNote: "v1 溯源未接通（需整合內部目標態／自動化觸發史）· 位置為 cover 回報估算",
+        changed: fmtLocalTime(lastChangedOf(states, coverId)),
+      };
+    }
+  }
+
+  // Auto on/total per level + best-effort recent-action feed
+  const auto = { up: { on: 0, total: 0 }, down: { on: 0, total: 0 } };
+  const feed = { up: [], down: [] };
+  const allStates = states;
+  for (const level of ["up", "down"]) {
+    const prefixes = cfg.feed_prefixes[level] || [];
+    const matched = [];
+    for (const eid of Object.keys(allStates)) {
+      if (!eid.startsWith("automation.")) continue;
+      if (!prefixes.some((p) => eid.startsWith(p))) continue;
+      const s = allStates[eid];
+      const friendly = s.attributes && typeof s.attributes.friendly_name === "string" ? s.attributes.friendly_name : "";
+      const lt = s.attributes && typeof s.attributes.last_triggered === "string" ? s.attributes.last_triggered : null;
+      matched.push({ eid, friendly, state: s.state, lastTriggered: lt });
+      auto[level].total += 1;
+      if (s.state === "on") auto[level].on += 1;
+    }
+    matched
+      .filter((m) => m.lastTriggered)
+      .sort((a, b) => (a.lastTriggered < b.lastTriggered ? 1 : -1))
+      .slice(0, cfg.feed_max)
+      .forEach((m) => {
+        feed[level].push({
+          t: fmtLocalTime(m.lastTriggered),
+          a: m.friendly || m.eid,
+          n: classifyAutomation(m.eid, m.friendly) + " · 最近觸發 · 因果關聯為推定",
+          inf: true,
+        });
+      });
+  }
+
+  // Snapshot label = latest last_changed among the env sensors we read.
+  const stampSources = [cfg.wind_speed, cfg.rain_state, cfg.out_temp, ...cfg.zones.map((z) => z.temp)];
+  let snapshot = "";
+  let snapshotMax = "";
+  for (const id of stampSources) {
+    const lc = lastChangedOf(states, id);
+    if (lc && lc > snapshotMax) snapshotMax = lc;
+  }
+  if (snapshotMax) snapshot = fmtLocalStamp(snapshotMax);
+
+  return { cfg, level: cfg.level, wind: { ms: windMs, dirText: windDirText, dir: windDir }, rain: { text: rainText, raining, boolOn: rainBool === "on", mismatch: rainMismatch }, out: { t: outT, h: outH }, zones, th, covers, auto, feed, snapshot };
+}
+
+// ---- pure domain logic over the view model (unit-testable) ----
+
+// Which sides are "into the wind" for the current wind direction, using the
+// level-appropriate map (down = opening guard TRIOS; up = strong-wind close map).
+export function windwardSides(level, vm) {
+  const map = level === "down" ? TRIOS : WIND_CLOSE_MAP;
+  return SIDES.filter((s) => (map[s] || []).includes(vm.wind.dir));
+}
+
+export function zoneOfSide(vm, side) {
+  return vm.zones.find((z) => z.sides.includes(side)) || vm.zones[0] || null;
+}
+
+// Per-side gates for the detail panel (only THIS side's gates; the global
+// rain/wind/zone gates are carried by plan-view data colours, not repeated here).
+export function sideGates(level, side, vm) {
+  const z = zoneOfSide(vm, side);
+  const zt = z && z.t !== null ? z.t : null;
+  const out = [];
+  if (level === "up") {
+    const low = vm.th.upLow;
+    out.push({
+      k: "溫度閘門",
+      ok: zt !== null && low !== null && zt >= low,
+      txt: z ? `${z.label} ${zt === null ? "—" : zt}${zt !== null && low !== null && zt >= low ? "≥" : "＜"}${low === null ? "—" : low}°C` : "—",
+    });
+  } else {
+    const inTrio = (TRIOS[side] || []).includes(vm.wind.dir);
+    const exempt = vm.wind.ms !== null && vm.th.s1Wind !== null && vm.wind.ms < vm.th.s1Wind;
+    out.push({
+      k: "風向守衛",
+      ok: !inTrio || exempt,
+      warn: inTrio && exempt,
+      txt: inTrio ? (exempt ? `${vm.wind.dir}風∈trio·豁免` : `${vm.wind.dir}風·阻擋`) : "非迎風",
+    });
+    const s1 = vm.th.s1Low;
+    const s2 = vm.th.s2Low;
+    out.push({ k: "s1 閘門", ok: zt !== null && s1 !== null && zt >= s1, txt: `${zt === null ? "—" : zt}${zt !== null && s1 !== null && zt >= s1 ? "≥" : "＜"}${s1 === null ? "—" : s1}` });
+    out.push({ k: "s2 閘門", ok: zt !== null && s2 !== null && zt >= s2, txt: `${zt === null ? "—" : zt}${zt !== null && s2 !== null && zt >= s2 ? "≥" : "＜"}${s2 === null ? "—" : s2}` });
+  }
+  return out;
+}
+
+function zoneTempRange(vm) {
+  const ts = vm.zones.map((z) => z.t).filter((t) => t !== null);
+  if (!ts.length) return null;
+  const lo = Math.min(...ts);
+  const hi = Math.max(...ts);
+  return { lo, hi, all: ts };
+}
+
+// Causal verdict: can the roll-up (this level) open right now, and why not?
+export function computeVerdict(level, vm) {
+  const wind = windwardSides(level, vm);
+  const windTxt = wind.length ? `${wind.join("·")}側迎風` : "無迎風側";
+  const raining = vm.rain.raining;
+  const range = zoneTempRange(vm);
+
+  if (level === "up") {
+    const over = vm.wind.ms !== null && vm.th.upWind !== null && vm.wind.ms >= vm.th.upWind;
+    const low = vm.th.upLow;
+    const below = range ? range.all.filter((t) => low !== null && t < low) : [];
+    const reasons = [];
+    if (raining) reasons.push("下雨中 → 雨閘門未過（雨閉系作用中）");
+    if (over) reasons.push(`風速 ${vm.wind.ms.toFixed(1)} ≥ ${vm.th.upWind} m/s（強風關閉）`);
+    if (range && low !== null && below.length === range.all.length) reasons.push(`${range.all.length} 區溫度 ${range.lo}–${range.hi}°C 全低於開啟閘門 ${low}°C`);
+    else if (below.length) reasons.push(`${below.length} 區溫度低於開啟閘門 ${low}°C`);
+    if (!reasons.length) return { st: "ok", head: "可開啟", sub: `沒下雨 · 風速未達關閉線 · 區溫達開啟閘門 · ${windTxt}（強風關閉目標）` };
+    return { st: "blocked", head: "開啟受阻", sub: reasons.join(" · ") + ` · ${windTxt}（強風關閉目標）` };
+  }
+
+  // down
+  const exempt = vm.wind.ms !== null && vm.th.s1Wind !== null && vm.wind.ms < vm.th.s1Wind;
+  const s2 = vm.th.s2Wind;
+  const fullClose = vm.wind.ms !== null && s2 !== null && vm.wind.ms >= s2;
+  const reasons = [];
+  if (wind.length && !exempt) reasons.push(`風向守衛 ${windTxt} · 未豁免，阻擋該側開啟`);
+  else if (wind.length && exempt) reasons.push(`風向守衛 ${windTxt} · 經風速豁免不阻擋`);
+  if (raining && wind.length) reasons.push("下雨中 → 雨閉系作用中（迎風側）");
+  if (fullClose) reasons.push(`風速 ${vm.wind.ms.toFixed(1)} ≥ s2 ${s2} m/s → 迎風側全閉`);
+  const s1Low = vm.th.s1Low;
+  const s2Low = vm.th.s2Low;
+  if (range) {
+    const belowS2 = range.all.filter((t) => s2Low !== null && t < s2Low);
+    if (belowS2.length === range.all.length) reasons.push(`${range.all.length} 區溫度全低於 s1/s2 閘門（${s1Low}/${s2Low}°C）`);
+    else if (belowS2.length) reasons.push(`${belowS2.length} 區溫度低於 s2 閘門 ${s2Low}°C`);
+  }
+  if (!reasons.length) return { st: "ok", head: "可開啟", sub: `沒下雨 · 風向守衛通過 · 區溫達閘門` };
+  // blocked if any hard blocker (rain on windward, guard not exempt, full close, or all zones below)
+  const hardBlock = (raining && wind.length) || (wind.length && !exempt) || fullClose || (range && s2Low !== null && range.all.every((t) => t < s2Low));
+  return { st: hardBlock ? "blocked" : "partial", head: hardBlock ? "開啟受阻" : "部分受限", sub: reasons.join(" · ") };
+}

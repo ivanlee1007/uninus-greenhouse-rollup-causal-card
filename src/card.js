@@ -203,8 +203,6 @@ const STYLES = `
   .drawer .feed{margin:0;padding:7px 9px 9px}
   .drawer:not([open]) .feed{display:none}
 
-  .honesty{margin-top:8px;font-size:calc(var(--fs)*0.57);color:var(--sec);line-height:1.5;border-top:1px dashed var(--divider);padding-top:7px}
-
   @keyframes rain-fall{0%{transform:translateY(0);opacity:0}12%{opacity:.6}85%{opacity:.5}100%{transform:translateY(532px);opacity:0}}
   .raindrop{animation:rain-fall 1.15s linear infinite}
   @keyframes chip-drop-fall{0%{transform:translateY(0);opacity:0}25%{opacity:.9}100%{transform:translateY(13px);opacity:0}}
@@ -352,8 +350,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       '<div class="plan-scroll"><div class="plan-wide">' + this._plan(vm, level) + '</div><div class="plan-compact">' + this._planCompact(vm, level) + "</div></div>" +
       this._detail(vm, level) +
       this._feed(vm, level) +
-      (this._config.show_rules ? this._rules(level) : "") +
-      this._honesty();
+      (this._config.show_rules ? this._rules(level) : "");
     this._wire();
   }
 
@@ -547,13 +544,44 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return anchors[i] || anchors[anchors.length - 1];
   }
 
+  // Illuminance text for a zone (shared by chip rendering and width sizing).
+  _luxText(z) {
+    return z.lux == null ? "" : (z.lux >= 1000 ? (z.lux / 1000).toFixed(1).replace(/\.0$/, "") + "k" : Math.round(z.lux)) + " lx";
+  }
+
+  // Rough rendered-width estimate (SVG units) for chip sizing: CJK/fullwidth
+  // glyphs ~= fontSize, latin/digit/ascii ~= 0.56*fontSize, space ~= 0.3*. Slightly
+  // conservative so a chip never clips its content.
+  _estTextW(str, fontSize, bold) {
+    let w = 0;
+    const s = String(str == null ? "" : str);
+    for (const ch of s) {
+      const c = ch.codePointAt(0);
+      if (c >= 0x2e80) w += fontSize;
+      else if (ch === " ") w += fontSize * 0.3;
+      else w += fontSize * 0.56;
+    }
+    return w * (bold ? 1.06 : 1);
+  }
+
+  // Content-adaptive chip width: hug the label row (label + optional lux) and the
+  // value row (temp pill + humidity) instead of a fixed width, so the box scales
+  // with the amount of data shown.
+  _chipWidth(z) {
+    const lux = this._luxText(z);
+    const labelW = this._estTextW(z.label, 15, true);
+    const humW = this._estTextW(z.h == null ? "—" : z.h + "%", 12.5, false);
+    let w = 65 + humW; // value row: 7 + 44 (pill) + 6 + humidity + 8 right pad
+    w = Math.max(w, 18 + labelW); // label row (no lux): 9 left + label + 9 right
+    if (lux) w = Math.max(w, 26 + labelW + this._estTextW(lux, 10.5, false)); // label + gap + lux
+    return Math.round(Math.max(w, 88));
+  }
+
   _zoneChip(vm, level, x, y, w, z, i) {
     const gateOk = level === "up" ? (z.t !== null && vm.th.upLow !== null && z.t >= vm.th.upLow) : (z.t !== null && vm.th.s1Low !== null && z.t >= vm.th.s1Low);
     const col = gateOk ? "var(--green)" : "var(--red)";
-    // Illuminance (lux): neutral, value-only (no threshold/colour); shown at the
-    // TOP-RIGHT of the chip (label row) so row 2 keeps temp + humidity and narrow
-    // chips never overflow. Abbreviated at >=1000 (1.2k / 12.3k).
-    const lux = z.lux == null ? "" : (z.lux >= 1000 ? (z.lux / 1000).toFixed(1).replace(/\.0$/, "") + "k" : Math.round(z.lux)) + " lx";
+    // Illuminance (lux): neutral, value-only; shown top-right of the chip.
+    const lux = this._luxText(z);
     return (
       '<g' + (i == null ? "" : ' data-zone="' + i + '"') + '><rect class="zone-chip" x="' + x + '" y="' + y + '" width="' + w + '" height="36" rx="8"/>' +
       '<text class="zone-t" x="' + (x + 9) + '" y="' + (y + 15) + '">' + esc(z.label) + "</text>" +
@@ -631,8 +659,9 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // zone chips (approved slots for ≤3; grid beyond — center title hidden then)
     const zAnchors = wideZoneAnchors(vm.zones.length);
     vm.zones.forEach((z, i) => {
-      const pos = this._zonePos(z, i, zAnchors, GH, 140);
-      p.push(this._zoneChip(vm, level, pos[0], pos[1], 140, z, i));
+      const cw = this._chipWidth(z);
+      const pos = this._zonePos(z, i, zAnchors, GH, cw);
+      p.push(this._zoneChip(vm, level, pos[0], pos[1], cw, z, i));
     });
     // weather + outdoor chip
     const raining = vm.rain.raining;
@@ -712,8 +741,9 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // zone chips (approved slots for ≤3; grid beyond — center title hidden then)
     const zAnchors = compactZoneAnchors(vm.zones.length, G);
     vm.zones.forEach((z, i) => {
-      const pos = this._zonePos(z, i, zAnchors, G, 130);
-      p.push(this._zoneChip(vm, level, pos[0], pos[1], 130, z, i));
+      const cw = this._chipWidth(z);
+      const pos = this._zonePos(z, i, zAnchors, G, cw);
+      p.push(this._zoneChip(vm, level, pos[0], pos[1], cw, z, i));
     });
     // bottom info band: compass + outdoor station (moved out of the greenhouse
     // area so neither constrains the greenhouse width)
@@ -805,9 +835,5 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
 
   _rules(level) {
     return "<details data-drawer=\"rules\"" + (this._rulesOpen ? " open" : "") + '><summary>規則</summary><div class="more">' + RULES_TEXT[level] + "</div></details>";
-  }
-
-  _honesty() {
-    return '<div class="honesty">本卡唯讀：不執行開／停／關。位置為 cover 回報估算（未校正）；溯源 v1 未接通（誠實顯示無法推定）；最近動作 feed 為 best-effort（僅最近觸發）；俯視為示意圖，非實際尺寸。自動化開關／門檻調整在參數頁。</div>';
   }
 }

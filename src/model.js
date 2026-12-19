@@ -95,6 +95,8 @@ function num(v, fallback = null) {
 export const DEFAULT_CONFIG = Object.freeze({
   type: "custom:uninus-greenhouse-rollup-causal-card",
   title: "",
+  gh_title: "", // 溫室中央標題；空＝預設「溫室（俯視示意）」
+  gh_legend: "", // 溫室中央圖例（第二行）；空＝預設（依層級）
   theme: "auto",
   level: "up", // 'up' | 'down' — one instance per level (two on the dashboard)
   north_dir: "up", // 'up'|'right'|'down'|'left' — 北側畫在畫面哪條邊（純視覺；判定不變）
@@ -252,6 +254,8 @@ export function normalizeConfig(raw) {
   return {
     type: DEFAULT_CONFIG.type,
     title: str(c.title, ""),
+    gh_title: str(c.gh_title, ""),
+    gh_legend: str(c.gh_legend, ""),
     theme: ["auto", "light", "dark"].includes(c.theme) ? c.theme : "auto",
     level: c.level === "down" ? "down" : "up",
     north_dir: ["up", "right", "down", "left"].includes(c.north_dir) ? c.north_dir : "up",

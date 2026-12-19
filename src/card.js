@@ -772,8 +772,10 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     p.push('<rect class="gh" x="' + GH.x + '" y="' + GH.y + '" width="' + GH.w + '" height="' + GH.h + '" rx="16"/>');
     p.push(this._windwardGlows(vm, level));
     if (vm.zones.length <= 3) {
-      p.push('<text class="side-lbl" x="' + (GH.x + GH.w / 2) + '" y="' + (GH.y + GH.h / 2 - 6) + '" text-anchor="middle">溫室（俯視示意）</text>');
-      p.push('<text class="wx-s" x="' + (GH.x + GH.w / 2) + '" y="' + (GH.y + GH.h / 2 + 12) + '" text-anchor="middle">' + (up ? "實條＝上捲揚（屋簷）" : "實條＝下捲揚（側牆）") + " · 淡軌＝另一層參考</text>");
+      const ghTitle = this._config.gh_title || "溫室（俯視示意）";
+      const ghLegend = this._config.gh_legend || ((up ? "實條＝上捲揚（屋簷）" : "實條＝下捲揚（側牆）") + " · 淡軌＝另一層參考");
+      p.push('<text class="side-lbl" x="' + (GH.x + GH.w / 2) + '" y="' + (GH.y + GH.h / 2 - 6) + '" text-anchor="middle">' + esc(ghTitle) + '</text>');
+      p.push('<text class="wx-s" x="' + (GH.x + GH.w / 2) + '" y="' + (GH.y + GH.h / 2 + 12) + '" text-anchor="middle">' + esc(ghLegend) + '</text>');
     }
     // compass — needle points at north_dir; 北 label stays level at the tip
     p.push('<g><circle cx="66" cy="66" r="24" fill="none" stroke="var(--divider)" stroke-width="1.5"/><path d="M66 48 L60 66 L66 62 L72 66 Z" fill="var(--red)"' + (phi ? ' transform="rotate(' + phi + ' 66 66)"' : '') + '/><text class="compass-t" x="' + (66 + 30 * sinP).toFixed(1) + '" y="' + (66 - 30 * cosP).toFixed(1) + '" text-anchor="middle" dominant-baseline="central">北</text></g>');
@@ -857,8 +859,10 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     p.push('<rect class="gh" x="' + G.x + '" y="' + G.y + '" width="' + G.w + '" height="' + G.h + '" rx="16"/>');
     p.push(this._windwardGlows(vm, level, glowBandsC(G)));
     if (vm.zones.length <= 3) {
-      p.push('<text class="side-lbl" x="' + (G.x + G.w / 2) + '" y="' + (G.y + G.h / 2 - 6) + '" text-anchor="middle">溫室（俯視示意）</text>');
-      p.push('<text class="wx-s" x="' + (G.x + G.w / 2) + '" y="' + (G.y + G.h / 2 + 12) + '" text-anchor="middle">' + (up ? "實條＝上捲揚（屋簷）" : "實條＝下捲揚（側牆）") + " · 淡軌＝另一層參考</text>");
+      const ghTitle = this._config.gh_title || "溫室（俯視示意）";
+      const ghLegend = this._config.gh_legend || ((up ? "實條＝上捲揚（屋簷）" : "實條＝下捲揚（側牆）") + " · 淡軌＝另一層參考");
+      p.push('<text class="side-lbl" x="' + (G.x + G.w / 2) + '" y="' + (G.y + G.h / 2 - 6) + '" text-anchor="middle">' + esc(ghTitle) + '</text>');
+      p.push('<text class="wx-s" x="' + (G.x + G.w / 2) + '" y="' + (G.y + G.h / 2 + 12) + '" text-anchor="middle">' + esc(ghLegend) + '</text>');
     }
     // strips — each edge draws the side north_dir assigns to it (geometry fixed;
     // ghost labels omitted to free interior space)

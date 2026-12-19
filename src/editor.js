@@ -261,7 +261,9 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     basic.appendChild(this._select("主題", c.theme || "auto", THEME_OPTIONS, (v) => this._fire({ theme: v })));
     basic.appendChild(this._colorRow("全開啟顏色（填充）", c.open_color, "#a5d6a7", (v) => this._fire({ open_color: v })));
     basic.appendChild(this._colorRow("全關閉顏色（底軌）", c.close_color, "#37474f", (v) => this._fire({ close_color: v })));
-    basic.appendChild(this._text("標題（留白＝預設）", c.title || "", (v) => this._fire({ title: v })));
+    basic.appendChild(this._text("卡片標題（留白＝預設）", c.title || "", (v) => this._fire({ title: v })));
+    basic.appendChild(this._text("溫室標題（留白＝預設）", c.gh_title || "", (v) => this._fire({ gh_title: v })));
+    basic.appendChild(this._text("溫室圖例（留白＝預設）", c.gh_legend || "", (v) => this._fire({ gh_legend: v })));
     return basic;
   }
 

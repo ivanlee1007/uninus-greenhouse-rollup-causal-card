@@ -94,10 +94,11 @@ function num(v, fallback = null) {
 // set (undefined). An explicitly cleared field ("") means "hide" (see card.js).
 export function textDefaults(level) {
   const down = level === "down";
+  const both = level === "both";
   return {
-    title: down ? "下捲揚因果卡" : "上捲揚因果卡",
+    title: both ? "上下捲揚因果卡" : down ? "下捲揚因果卡" : "上捲揚因果卡",
     gh_title: "溫室（俯視示意）",
-    gh_legend: (down ? "實條＝下捲揚（側牆）" : "實條＝上捲揚（屋簷）") + " · 淡軌＝另一層參考",
+    gh_legend: both ? "實條＝捲揚位置 · 外上內下" : (down ? "實條＝下捲揚（側牆）" : "實條＝上捲揚（屋簷）") + " · 淡軌＝另一層參考",
   };
 }
 
@@ -268,7 +269,7 @@ export function normalizeConfig(raw) {
     gh_title: typeof c.gh_title === "string" ? c.gh_title.trim() : undefined,
     gh_legend: typeof c.gh_legend === "string" ? c.gh_legend.trim() : undefined,
     theme: ["auto", "light", "dark"].includes(c.theme) ? c.theme : "auto",
-    level: c.level === "down" ? "down" : "up",
+    level: ["up", "down", "both"].includes(c.level) ? c.level : "up",
     north_dir: ["up", "right", "down", "left"].includes(c.north_dir) ? c.north_dir : "up",
     open_color: /^#[0-9a-fA-F]{3,8}$/.test(String(c.open_color ?? "").trim()) ? String(c.open_color).trim() : "",
     close_color: /^#[0-9a-fA-F]{3,8}$/.test(String(c.close_color ?? "").trim()) ? String(c.close_color).trim() : "",

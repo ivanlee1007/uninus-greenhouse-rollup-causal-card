@@ -143,6 +143,7 @@ const RULES_TEXT = {
   up: "下雨→<b>關閉全部上捲揚</b>（條件1）\n沒下雨且區溫＜20°C→<b>關閉</b>對應側（條件2）\n沒下雨且風速＞5 m/s→<b>關閉</b>迎風面（條件3）\n環控值超標＋沒下雨＋風＜5＋溫＞20→<b>開啟</b>（位置＜50% 才開）",
   down: "下雨→<b>關閉</b>迎風側（風＞10 全閉／≤10 半閉；條件1）\n沒下雨且區溫＜27→全閉、＜25→半閉（條件2）\n沒下雨且風＞10→全閉迎風、＞7→半閉（條件3）\n環控值超標＋沒下雨＋風向守衛過＋溫＞25/27→第1段<b>全開</b>／第2段<b>半開</b>",
 };
+RULES_TEXT.both = "【上捲揚】\n" + RULES_TEXT.up + "\n\n【下捲揚】\n" + RULES_TEXT.down;
 
 const STYLES = `
   .causal-card{
@@ -181,6 +182,7 @@ const STYLES = `
   .verdict.partial{background:color-mix(in srgb,var(--amber) 12%,transparent);border-color:color-mix(in srgb,var(--amber) 32%,transparent);color:var(--amber)}
   .causal-card.theme-dark .verdict.ok{background:color-mix(in srgb,var(--text) 7%,transparent);border-color:var(--divider);color:var(--sec)}
   .verdict .v-sub{font-weight:600;color:var(--sec);font-size:calc(var(--fs)*0.64);width:100%}
+  .verdict .v-tag{font-size:calc(var(--fs)*0.58);font-weight:800;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,currentColor 16%,transparent)}
 
   .plan-scroll{overflow-x:auto;margin-bottom:8px}
   .layout-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
@@ -218,6 +220,7 @@ const STYLES = `
   .detail .d-body{color:var(--sec);line-height:1.6}
   .detail .d-body b{color:var(--text)}
   .detail .chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
+  .detail .d-sep{border-top:1px dashed var(--divider);margin:9px 0}
   .chip{font-size:calc(var(--fs)*0.6);font-weight:700;padding:2.5px 9px;border-radius:999px;background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--sec)}
   .chip.ok{background:color-mix(in srgb,var(--green) 13%,transparent);color:var(--green)}
   .chip.no{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
@@ -539,8 +542,10 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
 
   _header(vm, level) {
     const title = this._config.title == null ? textDefaults(level).title : this._config.title;
-    const auto = vm.auto[level];
-    const sub = (vm.snapshot ? vm.snapshot + " 快照 · " : "即時 · ") + (level === "up" ? "屋簷側 4 面" : "側牆 4 面");
+    const auto = level === "both"
+      ? { on: vm.auto.up.on + vm.auto.down.on, total: vm.auto.up.total + vm.auto.down.total }
+      : vm.auto[level];
+    const sub = (vm.snapshot ? vm.snapshot + " 快照 · " : "即時 · ") + (level === "up" ? "屋簷側 4 面" : level === "down" ? "側牆 4 面" : "屋簷＋側牆 4 面");
     return (
       '<div class="hdr"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="3" rx="1"/><path d="M6 6.5v8.5h12V6.5"/><path d="M6 9.5h12M6 12.5h12"/><path d="M12 15v3.4"/><circle cx="12" cy="19.6" r="1.1"/></svg>' +
       "<div><div class=\"title\">" + esc(title) + '</div><div class="sub">' + esc(sub) + "</div></div>" +
@@ -549,10 +554,14 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   }
 
   _verdict(vm, level) {
-    const v = computeVerdict(level, vm);
-    const ico = v.st === "blocked" ? "⛔" : v.st === "partial" ? "⚠" : "✅";
-    const cls = v.st === "ok" ? "ok" : v.st === "partial" ? "partial" : "";
-    return '<div class="verdict ' + cls + '"><span>' + ico + " " + esc(v.head) + '</span><span class="v-sub">' + esc(v.sub) + "</span></div>";
+    const one = (lv) => {
+      const v = computeVerdict(lv, vm);
+      const ico = v.st === "blocked" ? "⛔" : v.st === "partial" ? "⚠" : "✅";
+      const cls = v.st === "ok" ? "ok" : v.st === "partial" ? "partial" : "";
+      const tag = level === "both" ? '<span class="v-tag">' + (lv === "up" ? "上捲揚" : "下捲揚") + "</span>" : "";
+      return '<div class="verdict ' + cls + '"><span>' + ico + " " + tag + esc(v.head) + '</span><span class="v-sub">' + esc(v.sub) + "</span></div>";
+    };
+    return level === "both" ? one("up") + one("down") : one(level);
   }
 
   _provBadge(p) {
@@ -708,8 +717,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   }
 
   _zoneChip(vm, level, x, y, w, z, i) {
-    const gateOk = level === "up" ? (z.t !== null && vm.th.upLow !== null && z.t >= vm.th.upLow) : (z.t !== null && vm.th.s1Low !== null && z.t >= vm.th.s1Low);
-    const col = gateOk ? "var(--green)" : "var(--red)";
+    const gateOk = level === "both" ? null : level === "up" ? (z.t !== null && vm.th.upLow !== null && z.t >= vm.th.upLow) : (z.t !== null && vm.th.s1Low !== null && z.t >= vm.th.s1Low);
+    const col = gateOk === null ? "var(--sec)" : gateOk ? "var(--green)" : "var(--red)";
     // Illuminance (lux): neutral, value-only; shown top-right of the chip.
     const lux = this._luxText(z);
     return (
@@ -768,6 +777,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   _plan(vm, level) {
     const p = [];
     const up = level === "up";
+    const upSolid = up || level === "both";
+    const downSolid = !up || level === "both";
     const phi = NORTH_DIR_DEG[vm.north_dir] || 0;
     const sinP = Math.sin((phi * Math.PI) / 180), cosP = Math.cos((phi * Math.PI) / 180);
     const topS = sideForEdge(phi, 0), rightS = sideForEdge(phi, 90), botS = sideForEdge(phi, 180), leftS = sideForEdge(phi, 270);
@@ -784,17 +795,17 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     p.push('<g><circle cx="66" cy="66" r="24" fill="none" stroke="var(--divider)" stroke-width="1.5"/><path d="M66 48 L60 66 L66 62 L72 66 Z" fill="var(--red)"' + (phi ? ' transform="rotate(' + phi + ' 66 66)"' : '') + '/><text class="compass-t" x="' + (66 + 30 * sinP).toFixed(1) + '" y="' + (66 - 30 * cosP).toFixed(1) + '" text-anchor="middle" dominant-baseline="central">北</text></g>');
     // Each screen edge draws the side north_dir assigns to it (edge geometry fixed).
     // OUTER = 上捲揚 (eaves), INNER = 下捲揚 (side wall).
-    p.push(this._hStrip(vm, "up", topS, 190, 82, 380, up, "above"));
-    p.push(this._hStrip(vm, "down", topS, 190, 106, 380, !up, "below"));
+    p.push(this._hStrip(vm, "up", topS, 190, 82, 380, upSolid, "above"));
+    p.push(this._hStrip(vm, "down", topS, 190, 106, 380, downSolid, "below"));
     p.push(this._sideLbl(vm, level, topS, 176, 99, "end"));
-    p.push(this._hStrip(vm, "up", botS, 190, 436, 380, up, "below"));
-    p.push(this._hStrip(vm, "down", botS, 190, 412, 380, !up, "above"));
+    p.push(this._hStrip(vm, "up", botS, 190, 436, 380, upSolid, "below"));
+    p.push(this._hStrip(vm, "down", botS, 190, 412, 380, downSolid, "above"));
     p.push(this._sideLbl(vm, level, botS, 176, 429, "end"));
-    p.push(this._vStrip(vm, "up", leftS, 132, 140, 250, up, "left"));
-    p.push(this._vStrip(vm, "down", leftS, 156, 140, 250, !up, "right"));
+    p.push(this._vStrip(vm, "up", leftS, 132, 140, 250, upSolid, "left"));
+    p.push(this._vStrip(vm, "down", leftS, 156, 140, 250, downSolid, "right"));
     p.push(this._sideLbl(vm, level, leftS, 134, 122, "middle"));
-    p.push(this._vStrip(vm, "up", rightS, 620, 140, 250, up, "right"));
-    p.push(this._vStrip(vm, "down", rightS, 596, 140, 250, !up, "left"));
+    p.push(this._vStrip(vm, "up", rightS, 620, 140, 250, upSolid, "right"));
+    p.push(this._vStrip(vm, "down", rightS, 596, 140, 250, downSolid, "left"));
     p.push(this._sideLbl(vm, level, rightS, 626, 122, "middle"));
     // zone chips (approved slots for ≤3; grid beyond — center title hidden then)
     const zAnchors = wideZoneAnchors(vm.zones.length);
@@ -846,7 +857,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       }
       p.push('<g class="rain-overlay" aria-hidden="true">' + drops.join("") + "</g>");
     }
-    return '<svg class="plan" viewBox="0 0 780 512" role="img" aria-label="溫室俯視圖與' + (up ? "上" : "下") + '捲揚狀態">' + p.join("") + "</svg>";
+    return '<svg class="plan" viewBox="0 0 780 512" role="img" aria-label="溫室俯視圖與' + (level === "up" ? "上" : level === "down" ? "下" : "上下") + '捲揚狀態">' + p.join("") + "</svg>";
   }
 
   // Compact layout for narrow cards: greenhouse shrunk to fill a narrow viewBox,
@@ -855,6 +866,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   _planCompact(vm, level) {
     const p = [];
     const up = level === "up";
+    const upSolid = up || level === "both";
+    const downSolid = !up || level === "both";
     const G = GHc;
     const phi = NORTH_DIR_DEG[vm.north_dir] || 0;
     const sinP = Math.sin((phi * Math.PI) / 180), cosP = Math.cos((phi * Math.PI) / 180);
@@ -871,18 +884,18 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // strips — each edge draws the side north_dir assigns to it (geometry fixed;
     // ghost labels omitted to free interior space)
     const sx = G.x + 30, swd = G.w - 60;
-    p.push(this._hStrip(vm, "up", topS, sx, G.y - 18, swd, up, "above", true));
-    p.push(this._hStrip(vm, "down", topS, sx, G.y + 6, swd, !up, "below", true));
+    p.push(this._hStrip(vm, "up", topS, sx, G.y - 18, swd, upSolid, "above", true));
+    p.push(this._hStrip(vm, "down", topS, sx, G.y + 6, swd, downSolid, "below", true));
     p.push(this._sideLbl(vm, level, topS, G.x + 20, G.y - 2, "end"));
-    p.push(this._hStrip(vm, "up", botS, sx, G.y + G.h + 8, swd, up, "below", true));
-    p.push(this._hStrip(vm, "down", botS, sx, G.y + G.h - 16, swd, !up, "above", true));
+    p.push(this._hStrip(vm, "up", botS, sx, G.y + G.h + 8, swd, upSolid, "below", true));
+    p.push(this._hStrip(vm, "down", botS, sx, G.y + G.h - 16, swd, downSolid, "above", true));
     p.push(this._sideLbl(vm, level, botS, G.x + 20, G.y + G.h + 6, "end"));
     const vy = G.y + 34, vht = G.h - 68;
-    p.push(this._vStrip(vm, "up", leftS, G.x - 18, vy, vht, up, "left", true));
-    p.push(this._vStrip(vm, "down", leftS, G.x + 6, vy, vht, !up, "right", true));
+    p.push(this._vStrip(vm, "up", leftS, G.x - 18, vy, vht, upSolid, "left", true));
+    p.push(this._vStrip(vm, "down", leftS, G.x + 6, vy, vht, downSolid, "right", true));
     p.push(this._sideLbl(vm, level, leftS, G.x - 14, G.y + 18, "middle"));
-    p.push(this._vStrip(vm, "up", rightS, G.x + G.w + 8, vy, vht, up, "right", true));
-    p.push(this._vStrip(vm, "down", rightS, G.x + G.w - 16, vy, vht, !up, "left", true));
+    p.push(this._vStrip(vm, "up", rightS, G.x + G.w + 8, vy, vht, upSolid, "right", true));
+    p.push(this._vStrip(vm, "down", rightS, G.x + G.w - 16, vy, vht, downSolid, "left", true));
     p.push(this._sideLbl(vm, level, rightS, G.x + G.w + 14, G.y + 18, "middle"));
     // zone chips (approved slots for ≤3; grid beyond — center title hidden then)
     const zAnchors = compactZoneAnchors(vm.zones.length, G);
@@ -940,34 +953,46 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       }
       p.push('<g class="rain-overlay" aria-hidden="true">' + drops.join("") + "</g>");
     }
-    return '<svg class="plan" viewBox="0 0 530 540" role="img" aria-label="溫室俯視圖與' + (up ? "上" : "下") + '捲揚狀態">' + p.join("") + "</svg>";
+    return '<svg class="plan" viewBox="0 0 530 540" role="img" aria-label="溫室俯視圖與' + (level === "up" ? "上" : level === "down" ? "下" : "上下") + '捲揚狀態">' + p.join("") + "</svg>";
   }
 
   _windCol(vm, level) {
     if (vm.wind.ms === null) return "var(--sec)";
-    const over = level === "up" ? (vm.th.upWind !== null && vm.wind.ms >= vm.th.upWind) : (vm.th.s1Wind !== null && vm.wind.ms >= vm.th.s1Wind);
+    const upOver = vm.th.upWind !== null && vm.wind.ms >= vm.th.upWind;
+    const downOver = vm.th.s1Wind !== null && vm.wind.ms >= vm.th.s1Wind;
+    const over = level === "up" ? upOver : level === "down" ? downOver : upOver || downOver;
     return over ? "var(--red)" : "var(--green)";
   }
 
   _detail(vm, level) {
     if (!this._selSide) return "";
-    const c = vm.covers[level][this._selSide];
-    if (!c) return "";
-    const gs = sideGates(level, this._selSide, vm);
-    const provChip = c.prov === "inferred" ? '<span class="inf-badge">推定</span>' : c.prov === "fact" ? '<span class="fact-badge">事實</span>' : "";
-    const stateChip = c.state === "open" ? '<span class="chip ok">已開啟</span>' : c.state === "closed" ? '<span class="chip">已關閉</span>' : '<span class="chip">' + esc(c.state) + "</span>";
-    return (
-      '<div class="detail show"><div class="d-head"><span class="d-name">' + esc(c.name) + "捲揚</span>" + stateChip +
-      '<span class="chip">' + (c.pos === null ? "—" : c.pos + "%") + " · 估算</span>" +
-      (c.changed ? '<span class="chip">狀態變更 ' + esc(c.changed) + "</span>" : "") + provChip + "</div>" +
-      '<div class="d-body">此側開啟閘門：</div><div class="chips">' +
-      gs.map((g) => '<span class="chip ' + (g.ok ? (g.warn ? "wn" : "ok") : "no") + '">' + (g.ok ? (g.warn ? "⚠" : "✓") : "✗") + " " + esc(g.k) + " " + esc(g.txt) + "</span>").join("") + "</div>" +
-      '<div class="d-body">最後動作：<b>無法推定</b> — ' + esc(c.provNote) + "</div></div>"
-    );
+    const block = (lv) => {
+      const c = vm.covers[lv][this._selSide];
+      if (!c) return "";
+      const gs = sideGates(lv, this._selSide, vm);
+      const provChip = c.prov === "inferred" ? '<span class="inf-badge">推定</span>' : c.prov === "fact" ? '<span class="fact-badge">事實</span>' : "";
+      const stateChip = c.state === "open" ? '<span class="chip ok">已開啟</span>' : c.state === "closed" ? '<span class="chip">已關閉</span>' : '<span class="chip">' + esc(c.state) + "</span>";
+      const tag = level === "both" ? '<span class="chip">' + (lv === "up" ? "上捲揚" : "下捲揚") + "</span>" : "";
+      return (
+        '<div class="d-head"><span class="d-name">' + esc(c.name) + "捲揚</span>" + tag + stateChip +
+        '<span class="chip">' + (c.pos === null ? "—" : c.pos + "%") + " · 估算</span>" +
+        (c.changed ? '<span class="chip">狀態變更 ' + esc(c.changed) + "</span>" : "") + provChip + "</div>" +
+        '<div class="d-body">此側開啟閘門：</div><div class="chips">' +
+        gs.map((g) => '<span class="chip ' + (g.ok ? (g.warn ? "wn" : "ok") : "no") + '">' + (g.ok ? (g.warn ? "⚠" : "✓") : "✗") + " " + esc(g.k) + " " + esc(g.txt) + "</span>").join("") + "</div>" +
+        '<div class="d-body">最後動作：<b>無法推定</b> — ' + esc(c.provNote) + "</div>"
+      );
+    };
+    const inner = level === "both"
+      ? [block("up"), block("down")].filter(Boolean).join('<div class="d-sep"></div>')
+      : block(level);
+    return inner ? '<div class="detail show">' + inner + "</div>" : "";
   }
 
   _feed(vm, level) {
-    const rows = (vm.feed[level] || []).map(
+    const items = level === "both"
+      ? [...(vm.feed.up || []), ...(vm.feed.down || [])].sort((a, b) => (a.t < b.t ? 1 : -1))
+      : vm.feed[level] || [];
+    const rows = items.map(
       (f) =>
         '<div class="feed-row"><span class="f-t">' + esc(f.t) + '</span><span><span class="f-a">' + esc(f.a) + "</span>" +
         (f.inf ? ' <span class="inf-badge">推定</span>' : "") + '<span class="f-n">' + esc(f.n) + "</span></span></div>"

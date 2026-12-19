@@ -120,8 +120,9 @@ function compactZoneAnchors(count, G) {
 }
 
 // ---- Compact (narrow-card) plan geometry; viewBox 0 0 530 540 ----
-// Greenhouse MAXIMIZED (fills the narrow viewBox); compass + outdoor station are
-// moved into a bottom info band so neither constrains the greenhouse width.
+// Greenhouse MAXIMIZED (fills the narrow viewBox); compass sits TOP-LEFT (same
+// corner as the wide layout) and the outdoor station is a freely draggable chip,
+// so neither constrains the greenhouse width.
 // Wind arrows + windward glow are computed from the greenhouse rect (windArrowsC/
 // glowBandsC) so the greenhouse can be resized freely. Toggled by container query.
 const GHc = { x: 68, y: 100, w: 396, h: 286 };
@@ -957,11 +958,16 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       const pos = this._zonePos(z, i, zAnchors, G, cw);
       p.push(this._zoneChip(vm, level, pos[0], pos[1], cw, z, i));
     });
-    // Compass (bottom-left corner) + outdoor station chip (freely draggable via
-    // the same data-out mechanism as the wide layout). The old full-width bottom
-    // band is removed so the chip can be placed anywhere in the plan.
+    // Compass TOP-LEFT — same corner as the wide layout (user request; it sat
+    // bottom-left in v0.12.0–v0.15.2) + outdoor station chip (freely draggable
+    // via the same data-out mechanism as the wide layout). The old full-width
+    // bottom band is removed so the chip can be placed anywhere in the plan.
+    // (74,56) r=16: clears the N side label (y≥86.6), the top strips (x≥98) and
+    // the NW wind arrow/capsule (x≤56) for every wind dir; the 北 label orbits at
+    // r=24 — worst case φ=270 puts it at x=50, still right of the NW capsule
+    // (x≤45.4), and φ=180 at y=80, still above the side label (y≥86.6).
     const raining = vm.rain.raining;
-    const cmpx = 44, cmpy = 488;
+    const cmpx = 74, cmpy = 56;
     p.push(
       '<g><circle cx="' + cmpx + '" cy="' + cmpy + '" r="16" fill="none" stroke="var(--divider)" stroke-width="1.5"/>' +
         '<path d="M' + cmpx + " " + (cmpy - 11) + " L" + (cmpx - 5) + " " + (cmpy + 3) + " L" + cmpx + " " + cmpy + " L" + (cmpx + 5) + " " + (cmpy + 3) + ' Z" fill="var(--red)"' + (phi ? ' transform="rotate(' + phi + " " + cmpx + " " + cmpy + ')"' : '') + '/>' +

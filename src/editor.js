@@ -49,6 +49,11 @@ const STYLES = `
   .del-btn{color:var(--error-color,#b3261e);border-color:var(--error-color,#b3261e)}
   .sides{display:flex;gap:12px;flex-wrap:wrap}
   .side-cb{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--secondary-text-color,#51636c);cursor:pointer}
+  .tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:2px solid var(--divider-color,rgba(20,40,50,.12));padding-bottom:0;margin-bottom:10px}
+  .tab{font:inherit;font-size:12px;font-weight:700;padding:7px 12px;border:none;border-bottom:3px solid transparent;background:transparent;color:var(--secondary-text-color,#51636c);cursor:pointer;border-radius:8px 8px 0 0}
+  .tab:hover{background:var(--divider-color,rgba(20,40,50,.06))}
+  .tab.on{color:var(--primary-color,#03a9f4);border-bottom-color:var(--primary-color,#03a9f4);background:color-mix(in srgb,var(--primary-color,#03a9f4) 8%,transparent)}
+  .tabpanel{display:block}
 `;
 
 export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
@@ -56,6 +61,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     super();
     this._config = {};
     this._hass = null;
+    this._tab = "basic";
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${STYLES}</style><div class="ed" part="editor"></div>`;
     this._ed = root.querySelector(".ed");
@@ -173,12 +179,46 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
 
   _render() {
     if (!this._ed) return;
-    const c = this._config;
-    const cover = c.cover || {};
-    const th = c.th || {};
     this._ed.innerHTML = "";
+    this._ed.appendChild(this._tabBar());
+    const t = this._tab || "basic";
+    if (t === "env") this._ed.appendChild(this._secEnv());
+    else if (t === "th") this._ed.appendChild(this._secTh());
+    else if (t === "rollups") this._ed.appendChild(this._secRollups());
+    else if (t === "zones") this._ed.appendChild(this._secZones());
+    else this._ed.appendChild(this._secBasic());
+  }
 
-    // --- basic ---
+  // Tab bar: the config grew long (basic + env + thresholds + a variable roll-up
+  // list + a variable station list), so group it into focused pages instead of one
+  // endless scroll. Counts on 捲揚/感測站 show the current list sizes.
+  _tabBar() {
+    const bar = document.createElement("div");
+    bar.className = "tabs";
+    const cur = this._tab || "basic";
+    const tabs = [
+      ["basic", "基本"],
+      ["env", "環境"],
+      ["th", "門檻"],
+      ["rollups", "捲揚 " + this._effRollups().length],
+      ["zones", "感測站 " + this._effZones().length],
+    ];
+    for (const [id, label] of tabs) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "tab" + (cur === id ? " on" : "");
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        this._tab = id;
+        this._render();
+      });
+      bar.appendChild(b);
+    }
+    return bar;
+  }
+
+  _secBasic() {
+    const c = this._config;
     const basic = this._section("基本");
     basic.appendChild(this._select("實例層級", c.level || "up", [
       { value: "up", label: "上捲揚卡" },
@@ -186,9 +226,11 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     ], (v) => this._fire({ level: v })));
     basic.appendChild(this._select("主題", c.theme || "auto", THEME_OPTIONS, (v) => this._fire({ theme: v })));
     basic.appendChild(this._text("標題（留白＝預設）", c.title || "", (v) => this._fire({ title: v })));
-    this._ed.appendChild(basic);
+    return basic;
+  }
 
-    // --- environment ---
+  _secEnv() {
+    const c = this._config;
     const env = this._section("環境感測器");
     const hint = document.createElement("div");
     hint.className = "hint";
@@ -197,16 +239,20 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     for (const [key, label] of ENV_FIELDS) {
       env.appendChild(this._picker(label, c[key], (v) => this._fire({ [key]: v }), ["sensor", "input_boolean"]));
     }
-    this._ed.appendChild(env);
+    return env;
+  }
 
-    // --- thresholds ---
+  _secTh() {
+    const th = this._config.th || {};
     const ths = this._section("門檻（input_number）");
     for (const [key, label] of TH_FIELDS) {
       ths.appendChild(this._picker(label, th[key], (v) => this._fire({ th: { ...th, [key]: v } }), ["input_number"]));
     }
-    this._ed.appendChild(ths);
+    return ths;
+  }
 
-    // --- roll-ups (variable count; each bound to a side + level + order) ---
+  _secRollups() {
+    const c = this._config;
     const rolls = this._section("捲揚（可變數量）");
     const rlist = this._effRollups();
     const usingLegacy = !(Array.isArray(c.rollups) && c.rollups.length);
@@ -223,12 +269,13 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     rAdd.addEventListener("click", () => this._addRollup());
     rolls.appendChild(rAdd);
     rlist.forEach((r, i) => rolls.appendChild(this._rollupBox(i, r, rlist)));
-    this._ed.appendChild(rolls);
+    return rolls;
+  }
 
-    // --- sensor stations (variable count; temp/humd/lux + optional sides) ---
+  _secZones() {
     const zs = this._section("感測站（溫溼度·光照）");
     const list = this._effZones();
-    const usingDefaults = !(Array.isArray(c.zones) && c.zones.length);
+    const usingDefaults = !(Array.isArray(this._config.zones) && this._config.zones.length);
     if (usingDefaults) {
       const h = document.createElement("div");
       h.className = "hint";
@@ -264,7 +311,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
       box.appendChild(this._sideToggles(i, z.sides));
       zs.appendChild(box);
     });
-    this._ed.appendChild(zs);
+    return zs;
   }
 
   // Effective station list: the user's config.zones when set, else the built-in
@@ -353,24 +400,43 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
   // 8-key cover/pos map migrated by the shared resolveRollups() (same logic the
   // card uses, so the editor and the card never disagree).
   _effRollups() {
-    return resolveRollups(this._config);
+    const list = resolveRollups(this._config);
+    // Normalize display order: group by side (SIDES order) + level (up first), then
+    // by order, so the array sequence matches the rendered along-edge sequence and
+    // ▲▼ always moves against a visible neighbour.
+    list.sort((a, b) => {
+      const sa = SIDES.indexOf(a.side), sb = SIDES.indexOf(b.side);
+      if (sa !== sb) return sa - sb;
+      if (a.level !== b.level) return a.level === "up" ? -1 : 1;
+      return a.order - b.order;
+    });
+    return list;
   }
   _fireRollups(list) {
     this._fire({ rollups: list });
   }
   _addRollup() {
     const list = this._effRollups();
-    list.push({ key: "r" + (list.length + 1), label: "捲揚 " + (list.length + 1), side: "北", level: "up", order: list.length + 1, cover: "", pos: "" });
-    this._fireRollups(list);
+    list.push({ key: "r" + Date.now().toString(36), label: "捲揚 " + (list.length + 1), side: "北", level: "up", order: list.length + 1, cover: "", pos: "" });
+    this._fireRollups(this._renumberRollups(list));
+    this._render();
   }
   _removeRollup(i) {
     const list = this._effRollups();
     list.splice(i, 1);
-    this._fireRollups(list);
+    this._fireRollups(this._renumberRollups(list));
+    this._render();
   }
   _updateRollup(i, patch) {
     const list = this._effRollups().map((r, idx) => (idx === i ? { ...r, ...patch } : r));
     this._fireRollups(list);
+  }
+  // Structural edit (side/level change): renumber + re-render so the roll-up
+  // regroups and its summary/order controls refresh.
+  _updateRollupStruct(i, patch) {
+    const list = this._effRollups().map((r, idx) => (idx === i ? { ...r, ...patch } : r));
+    this._fireRollups(this._renumberRollups(list));
+    this._render();
   }
   // Move roll-up i up/down within its own (side, level) group by swapping array
   // slots with the nearest same-group neighbour, then renumbering order so the
@@ -385,8 +451,8 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     const a = list[i];
     list[i] = list[j];
     list[j] = a;
-    this._renumberRollups(list);
-    this._fireRollups(list);
+    this._fireRollups(this._renumberRollups(list));
+    this._render();
   }
   // Reassign `order` = 1..n by array position within each (side, level) group.
   _renumberRollups(list) {
@@ -415,11 +481,11 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     head.appendChild(del);
     box.appendChild(head);
     box.appendChild(this._text("標籤", r.label, (v) => this._updateRollup(i, { label: v })));
-    box.appendChild(this._select("面向", r.side, SIDES.map((s) => ({ value: s, label: s })), (v) => this._updateRollup(i, { side: v })));
+    box.appendChild(this._select("面向", r.side, SIDES.map((s) => ({ value: s, label: s })), (v) => this._updateRollupStruct(i, { side: v })));
     box.appendChild(this._select("層級", r.level, [
       { value: "up", label: "上捲揚（屋簷）" },
       { value: "down", label: "下捲揚（側牆）" },
-    ], (v) => this._updateRollup(i, { level: v })));
+    ], (v) => this._updateRollupStruct(i, { level: v })));
     box.appendChild(this._picker("cover", r.cover, (v) => this._updateRollup(i, { cover: v }), ["cover"]));
     box.appendChild(this._picker("位置 sensor（選填）", r.pos, (v) => this._updateRollup(i, { pos: v }), ["input_number"]));
     // order within this (side, level) group: ▲▼ swap with the nearest neighbour

@@ -4,7 +4,7 @@
 // (dispatches `config-changed`); nothing here writes to Home Assistant. Uses the
 // native ha-entity-picker / ha-textfield frontend elements.
 
-import { THEME_OPTIONS, SIDES } from "./model.js";
+import { THEME_OPTIONS, SIDES, DEFAULT_CONFIG } from "./model.js";
 
 const esc = (s) =>
   String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -41,7 +41,14 @@ const STYLES = `
   .row label{font-size:12px;font-weight:600;color:var(--secondary-text-color,#51636c)}
   ha-entity-picker,ha-textfield{width:100%}
   .hint{font-size:11px;color:var(--secondary-text-color,#51636c);margin:2px 0 8px;line-height:1.5}
-  .zones .zone{border-top:1px dashed var(--divider-color,rgba(20,40,50,.12));padding-top:8px;margin-top:8px}
+  .zone{border-top:1px dashed var(--divider-color,rgba(20,40,50,.12));padding-top:8px;margin-top:8px}
+  .zone-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+  .zone-title{font-size:12px;font-weight:800;color:var(--primary-text-color,#15262e)}
+  .btn{font:inherit;font-size:12px;font-weight:700;padding:6px 10px;border-radius:8px;border:1px solid var(--divider-color,rgba(20,40,50,.2));background:var(--card-background-color,#fff);color:var(--primary-text-color,#15262e);cursor:pointer}
+  .add-btn{width:100%;margin-bottom:4px}
+  .del-btn{color:var(--error-color,#b3261e);border-color:var(--error-color,#b3261e)}
+  .sides{display:flex;gap:12px;flex-wrap:wrap}
+  .side-cb{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--secondary-text-color,#51636c);cursor:pointer}
 `;
 
 export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
@@ -145,7 +152,6 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     const c = this._config;
     const cover = c.cover || {};
     const th = c.th || {};
-    const zones = Array.isArray(c.zones) ? c.zones : [];
     this._ed.innerHTML = "";
 
     // --- basic ---
@@ -189,27 +195,126 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     }
     this._ed.appendChild(covers);
 
-    // --- zones ---
-    const zs = this._section("分區溫溼度");
-    if (!zones.length) {
+    // --- sensor stations (variable count; temp/humd/lux + optional sides) ---
+    const zs = this._section("感測站（溫溼度·光照）");
+    const list = this._effZones();
+    const usingDefaults = !(Array.isArray(c.zones) && c.zones.length);
+    if (usingDefaults) {
       const h = document.createElement("div");
       h.className = "hint";
-      h.textContent = "使用預設三分區（z1 北西／z3 東／z4 南）。";
+      h.textContent = "目前使用預設靜安 3 站；新增或編輯任一欄位後，預設站會轉為可編輯的自訂感測站。";
       zs.appendChild(h);
     }
-    zones.forEach((z, i) => {
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "btn add-btn";
+    addBtn.textContent = "➕ 新增感測站";
+    addBtn.addEventListener("click", () => this._addZone());
+    zs.appendChild(addBtn);
+    list.forEach((z, i) => {
       const box = document.createElement("div");
       box.className = "zone";
-      box.appendChild(this._text(`分區 ${i + 1} 標籤`, z.label, (v) => this._updateZone(i, { label: v })));
-      box.appendChild(this._picker(`分區 ${i + 1} 溫度`, z.temp, (v) => this._updateZone(i, { temp: v }), ["sensor"]));
-      box.appendChild(this._picker(`分區 ${i + 1} 濕度`, z.humd, (v) => this._updateZone(i, { humd: v }), ["sensor"]));
+      const head = document.createElement("div");
+      head.className = "zone-head";
+      const title = document.createElement("span");
+      title.className = "zone-title";
+      title.textContent = "感測站 " + (i + 1);
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn del-btn";
+      del.textContent = "🗑 刪除";
+      del.addEventListener("click", () => this._removeZone(i));
+      head.appendChild(title);
+      head.appendChild(del);
+      box.appendChild(head);
+      box.appendChild(this._text("標籤", z.label, (v) => this._updateZone(i, { label: v })));
+      box.appendChild(this._picker("溫度", z.temp, (v) => this._updateZone(i, { temp: v }), ["sensor"]));
+      box.appendChild(this._picker("濕度", z.humd, (v) => this._updateZone(i, { humd: v }), ["sensor"]));
+      box.appendChild(this._picker("光照度（選填）", z.lux, (v) => this._updateZone(i, { lux: v }), ["sensor"]));
+      box.appendChild(this._sideToggles(i, z.sides));
       zs.appendChild(box);
     });
     this._ed.appendChild(zs);
   }
 
+  // Effective station list: the user's config.zones when set, else the built-in
+  // 靜安 defaults as editable copies. Never mutates DEFAULT_CONFIG (frozen).
+  _effZones() {
+    const uz = Array.isArray(this._config.zones) ? this._config.zones.filter((z) => z && typeof z === "object") : [];
+    if (uz.length) {
+      return uz.map((z) => ({
+        key: z.key || "",
+        label: z.label || "",
+        sides: Array.isArray(z.sides) ? z.sides.filter((s) => SIDES.includes(s)) : [],
+        temp: z.temp || "",
+        humd: z.humd || "",
+        lux: z.lux || "",
+        px: z.px == null || !Number.isFinite(Number(z.px)) ? null : Number(z.px),
+        py: z.py == null || !Number.isFinite(Number(z.py)) ? null : Number(z.py),
+      }));
+    }
+    return DEFAULT_CONFIG.zones.map((dz) => ({
+      key: dz.key,
+      label: dz.label,
+      sides: [...dz.sides],
+      temp: dz.temp,
+      humd: dz.humd,
+      lux: "",
+      px: null,
+      py: null,
+    }));
+  }
+
+  _addZone() {
+    const zones = this._effZones();
+    zones.push({ key: "z" + (zones.length + 1), label: "感測站 " + (zones.length + 1), sides: [], temp: "", humd: "", lux: "", px: null, py: null });
+    this._fire({ zones });
+  }
+
+  _removeZone(i) {
+    const zones = this._effZones();
+    zones.splice(i, 1);
+    this._fire({ zones });
+  }
+
+  _toggleSide(i, side) {
+    const zones = this._effZones();
+    const z = zones[i];
+    if (!z) return;
+    const s = Array.isArray(z.sides) ? [...z.sides] : [];
+    const at = s.indexOf(side);
+    if (at >= 0) s.splice(at, 1);
+    else s.push(side);
+    zones[i] = { ...z, sides: SIDES.filter((x) => s.includes(x)) };
+    this._fire({ zones });
+  }
+
+  _sideToggles(i, sides) {
+    const wrap = document.createElement("div");
+    wrap.className = "row";
+    const lab = document.createElement("label");
+    lab.textContent = "對應側（選填）";
+    const boxes = document.createElement("div");
+    boxes.className = "sides";
+    const cur = Array.isArray(sides) ? sides : [];
+    for (const side of SIDES) {
+      const item = document.createElement("label");
+      item.className = "side-cb";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = cur.includes(side);
+      cb.addEventListener("change", () => this._toggleSide(i, side));
+      item.appendChild(cb);
+      item.appendChild(document.createTextNode(side));
+      boxes.appendChild(item);
+    }
+    wrap.appendChild(lab);
+    wrap.appendChild(boxes);
+    return wrap;
+  }
+
   _updateZone(i, patch) {
-    const zones = (Array.isArray(this._config.zones) ? this._config.zones : []).map((z, idx) => (idx === i ? { ...z, ...patch } : z));
+    const zones = this._effZones().map((z, idx) => (idx === i ? { ...z, ...patch } : z));
     this._fire({ zones });
   }
 }

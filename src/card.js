@@ -44,6 +44,26 @@ const ZONE_POS = [
   [436, 198],
   [312, 354],
 ];
+// Default anchor slots for N sensor-station chips. The first few reuse the
+// approved scattered slots; beyond that a grid fills the greenhouse (the center
+// title is hidden when count > base slots, so chips may use the full interior).
+function wideZoneAnchors(count) {
+  if (count <= ZONE_POS.length) return ZONE_POS.slice(0, count);
+  const out = [];
+  for (let i = 0; i < count; i++) out.push([165 + (i % 3) * 143, 118 + Math.floor(i / 3) * 46]);
+  return out;
+}
+function compactZoneAnchors(count, G) {
+  const base = [
+    [G.x + 34, G.y + 24],
+    [G.x + G.w - 164, G.y + 24],
+    [G.x + 104, G.y + G.h - 84],
+  ];
+  if (count <= base.length) return base.slice(0, count);
+  const out = [];
+  for (let i = 0; i < count; i++) out.push([G.x + 20 + (i % 2) * 210, G.y + 24 + Math.floor(i / 2) * 44]);
+  return out;
+}
 
 // ---- Compact (narrow-card) plan geometry; viewBox 0 0 530 540 ----
 // Greenhouse MAXIMIZED (fills the narrow viewBox); compass + outdoor station are
@@ -114,6 +134,11 @@ const STYLES = `
   .verdict .v-sub{font-weight:600;color:var(--sec);font-size:calc(var(--fs)*0.64);width:100%}
 
   .plan-scroll{overflow-x:auto;margin-bottom:8px}
+  .layout-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+  .lb-btn{font:inherit;font-size:12px;font-weight:700;padding:5px 10px;border-radius:8px;border:1px solid var(--divider);background:var(--sub-bg);color:var(--text);cursor:pointer}
+  .lb-hint{font-size:11px;color:var(--sec);flex:1 1 100%;line-height:1.4}
+  .zone-drag{cursor:grab}
+  .zone-drag:active{cursor:grabbing}
   svg.plan{width:100%;min-width:0;height:auto;display:block;font-family:inherit}
   .plan-compact{display:none}
   @container (max-width:559px){.plan-wide{display:none}.plan-compact{display:block}}
@@ -192,15 +217,19 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   constructor() {
     super();
     this._config = normalizeConfig({});
+    this._rawConfig = {};
     this._hass = null;
     this._selSide = null;
     this._vm = null;
+    this._editMode = false; // layout drag mode — only reachable in the card editor
+    this._locked = false; // freeze chip positions
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${STYLES}</style><div class="causal-card" part="card"></div>`;
     this._cardEl = root.querySelector(".causal-card");
   }
 
   setConfig(config) {
+    this._rawConfig = config && typeof config === "object" ? config : {};
     this._config = normalizeConfig(config);
     this._selSide = null;
     this._render();
@@ -254,6 +283,49 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return this._haDark() ? "theme-dark" : "theme-light";
   }
 
+  // True when this card is rendered inside the Lovelace card-editor dialog (not
+  // the dashboard). Layout drag is offered ONLY there: that is the single context
+  // where a card's `config-changed` is caught and persisted (HA limitation — a
+  // dashboard card cannot save its own config). Walks up through shadow roots.
+  _inCardEditor() {
+    let node = this;
+    let guard = 0;
+    while (node && guard++ < 100) {
+      const ln = node.localName || "";
+      if (ln === "hui-dialog-edit-card" || ln === "ha-dialog") return true;
+      if (node.host) node = node.host; // ShadowRoot -> host element
+      else if (node.parentNode) node = node.parentNode;
+      else break;
+    }
+    return false;
+  }
+
+  // Toolbar above the plan; rendered only inside the card editor.
+  _layoutBar() {
+    if (!this._inCardEditor()) return "";
+    const edit = this._editMode;
+    return (
+      '<div class="layout-bar">' +
+      '<button type="button" class="lb-btn" data-lb="toggle">' + (edit ? "✓ 完成" : "✥ 編輯佈局") + "</button>" +
+      (edit
+        ? '<button type="button" class="lb-btn" data-lb="lock">' + (this._locked ? "🔒 已鎖定" : "✥ 可拖曳") + "</button>" +
+          '<span class="lb-hint">拖曳感測站 chip 到定位；「完成」後在編輯器按「儲存」永久保存</span>'
+        : "") +
+      "</div>"
+    );
+  }
+
+  // Persist new sensor-station positions: merge the updated zones into the raw
+  // config and dispatch config-changed (caught by the card editor; ignored on the
+  // dashboard). `zones` are the resolved station objects (entity ids + px/py).
+  _commitZones(zones) {
+    this._config = { ...this._config, zones }; // immediate local reflect (no editor round-trip wait)
+    const raw = { ...this._rawConfig, zones };
+    this._rawConfig = raw;
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: raw }, bubbles: true, composed: true }));
+    this._render(); // re-render the chip at its new position right away
+  }
+
   _render() {
     if (!this._cardEl) return;
     const vm = resolveRollup(this._hass, this._config);
@@ -263,6 +335,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._cardEl.innerHTML =
       this._header(vm, level) +
       this._verdict(vm, level) +
+      this._layoutBar() +
       '<div class="plan-scroll"><div class="plan-wide">' + this._plan(vm, level) + '</div><div class="plan-compact">' + this._planCompact(vm, level) + "</div></div>" +
       this._detail(vm, level) +
       this._feed(vm, level) +
@@ -284,6 +357,74 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(); }
       });
     });
+    // layout toolbar (card editor only)
+    this._cardEl.querySelectorAll("[data-lb]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const act = btn.dataset.lb;
+        if (act === "toggle") this._editMode = !this._editMode;
+        else if (act === "lock") this._locked = !this._locked;
+        this._render();
+      });
+    });
+    // sensor-station chip drag (editor + edit-mode + unlocked only)
+    if (this._editMode && this._inCardEditor() && !this._locked) this._wireDrag();
+  }
+
+  _wireDrag() {
+    this._cardEl.querySelectorAll("[data-zone]").forEach((g) => {
+      g.classList.add("zone-drag");
+      g.addEventListener("pointerdown", (e) => this._dragStart(e, g));
+    });
+  }
+
+  // Pointer-drag a chip: optimistic transform while moving, then normalise the
+  // drop position against the greenhouse rect and persist via config-changed.
+  _dragStart(e, g) {
+    if (e.isPrimary === false) return;
+    const svg = g.closest("svg");
+    const idx = +g.dataset.zone;
+    if (!svg || !isFinite(idx)) return;
+    e.preventDefault();
+    const toSvg = (cx, cy) => {
+      const pt = svg.createSVGPoint();
+      pt.x = cx; pt.y = cy;
+      const ctm = svg.getScreenCTM();
+      const r = ctm ? pt.matrixTransform(ctm.inverse()) : { x: 0, y: 0 };
+      return { x: r.x, y: r.y };
+    };
+    const rect = g.querySelector("rect.zone-chip");
+    const ox = rect ? +rect.getAttribute("x") : 0;
+    const oy = rect ? +rect.getAttribute("y") : 0;
+    const cw = rect ? +rect.getAttribute("width") : 140;
+    const start = toSvg(e.clientX, e.clientY);
+    try { g.setPointerCapture(e.pointerId); } catch (_) {}
+    const move = (ev) => {
+      const p = toSvg(ev.clientX, ev.clientY);
+      g.setAttribute("transform", "translate(" + (p.x - start.x) + "," + (p.y - start.y) + ")");
+    };
+    const up = (ev) => {
+      g.removeEventListener("pointermove", move);
+      g.removeEventListener("pointerup", up);
+      g.removeEventListener("pointercancel", up);
+      try { g.releasePointerCapture(ev.pointerId); } catch (_) {}
+      const p = toSvg(ev.clientX, ev.clientY);
+      const nx = ox + (p.x - start.x), ny = oy + (p.y - start.y);
+      const GHr = this._planGreenhouse(svg);
+      const clampX = Math.max(0, (GHr.w - cw) / GHr.w);
+      const clampY = Math.max(0, (GHr.h - 36) / GHr.h);
+      const cpx = Math.max(0, Math.min(clampX, (nx - GHr.x) / GHr.w));
+      const cpy = Math.max(0, Math.min(clampY, (ny - GHr.y) / GHr.h));
+      const zones = this._config.zones.map((z, i) => (i === idx ? { ...z, px: cpx, py: cpy } : z));
+      this._commitZones(zones);
+    };
+    g.addEventListener("pointermove", move);
+    g.addEventListener("pointerup", up);
+    g.addEventListener("pointercancel", up);
+  }
+
+  _planGreenhouse(svg) {
+    const vb = (svg.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number);
+    return vb[2] === 530 ? GHc : GH; // compact plan viewBox width is 530
   }
 
   _header(vm, level) {
@@ -372,12 +513,30 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     );
   }
 
-  _zoneChip(vm, level, x, y, w, z) {
+  // Resolve a chip's [x,y]: drag-placed px/py (normalised, clamped into the
+  // greenhouse) when present, else the default anchor slot for this index.
+  _zonePos(z, i, anchors, G, cw) {
+    if (z.px != null && z.py != null) {
+      const clampX = Math.max(0, (G.w - cw) / G.w);
+      const clampY = Math.max(0, (G.h - 36) / G.h);
+      const px = Math.max(0, Math.min(clampX, z.px));
+      const py = Math.max(0, Math.min(clampY, z.py));
+      return [G.x + px * G.w, G.y + py * G.h];
+    }
+    return anchors[i] || anchors[anchors.length - 1];
+  }
+
+  _zoneChip(vm, level, x, y, w, z, i) {
     const gateOk = level === "up" ? (z.t !== null && vm.th.upLow !== null && z.t >= vm.th.upLow) : (z.t !== null && vm.th.s1Low !== null && z.t >= vm.th.s1Low);
     const col = gateOk ? "var(--green)" : "var(--red)";
+    // Illuminance (lux): neutral, value-only (no threshold/colour); shown at the
+    // TOP-RIGHT of the chip (label row) so row 2 keeps temp + humidity and narrow
+    // chips never overflow. Abbreviated at >=1000 (1.2k / 12.3k).
+    const lux = z.lux == null ? "" : (z.lux >= 1000 ? (z.lux / 1000).toFixed(1).replace(/\.0$/, "") + "k" : Math.round(z.lux)) + " lx";
     return (
-      '<g><rect class="zone-chip" x="' + x + '" y="' + y + '" width="' + w + '" height="36" rx="8"/>' +
+      '<g' + (i == null ? "" : ' data-zone="' + i + '"') + '><rect class="zone-chip" x="' + x + '" y="' + y + '" width="' + w + '" height="36" rx="8"/>' +
       '<text class="zone-t" x="' + (x + 9) + '" y="' + (y + 15) + '">' + esc(z.label) + "</text>" +
+      (lux ? '<text class="zone-v" x="' + (x + w - 7) + '" y="' + (y + 15) + '" text-anchor="end" fill="var(--sec)" style="font-size:10.5px">' + lux + "</text>" : "") +
       '<rect x="' + (x + 7) + '" y="' + (y + 18) + '" width="44" height="15" rx="7.5" fill="' + col + '"/>' +
       '<text x="' + (x + 29) + '" y="' + (y + 29) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:12px;font-weight:800">' + (z.t === null ? "—" : z.t + "°C") + "</text>" +
       '<text class="zone-v" x="' + (x + 57) + '" y="' + (y + 29) + '" fill="var(--sec)">' + (z.h === null ? "—" : z.h + "%") + "</text></g>"
@@ -429,8 +588,10 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const up = level === "up";
     p.push('<rect class="gh" x="' + GH.x + '" y="' + GH.y + '" width="' + GH.w + '" height="' + GH.h + '" rx="16"/>');
     p.push(this._windwardGlows(vm, level));
-    p.push('<text class="side-lbl" x="' + (GH.x + GH.w / 2) + '" y="' + (GH.y + GH.h / 2 - 6) + '" text-anchor="middle">溫室（俯視示意）</text>');
-    p.push('<text class="wx-s" x="' + (GH.x + GH.w / 2) + '" y="' + (GH.y + GH.h / 2 + 12) + '" text-anchor="middle">' + (up ? "實條＝上捲揚（屋簷）" : "實條＝下捲揚（側牆）") + " · 淡軌＝另一層參考</text>");
+    if (vm.zones.length <= 3) {
+      p.push('<text class="side-lbl" x="' + (GH.x + GH.w / 2) + '" y="' + (GH.y + GH.h / 2 - 6) + '" text-anchor="middle">溫室（俯視示意）</text>');
+      p.push('<text class="wx-s" x="' + (GH.x + GH.w / 2) + '" y="' + (GH.y + GH.h / 2 + 12) + '" text-anchor="middle">' + (up ? "實條＝上捲揚（屋簷）" : "實條＝下捲揚（側牆）") + " · 淡軌＝另一層參考</text>");
+    }
     // compass
     p.push('<g><circle cx="66" cy="66" r="24" fill="none" stroke="var(--divider)" stroke-width="1.5"/><path d="M66 48 L60 66 L66 62 L72 66 Z" fill="var(--red)"/><text class="compass-t" x="66" y="42" text-anchor="middle">北</text></g>');
     // Fixed semantic slots: OUTER = 上捲揚 (eaves), INNER = 下捲揚 (side wall).
@@ -446,10 +607,11 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     p.push(this._vStrip(vm, level, "東", 620, 140, 250, up, "right"));
     p.push(this._vStrip(vm, level, "東", 596, 140, 250, !up, "left"));
     p.push(this._sideLbl(vm, level, "東", 626, 122, "middle"));
-    // zone chips (default 3 positions; extra zones reuse)
+    // zone chips (approved slots for ≤3; grid beyond — center title hidden then)
+    const zAnchors = wideZoneAnchors(vm.zones.length);
     vm.zones.forEach((z, i) => {
-      const pos = ZONE_POS[i] || ZONE_POS[i % ZONE_POS.length];
-      p.push(this._zoneChip(vm, level, pos[0], pos[1], 140, z));
+      const pos = this._zonePos(z, i, zAnchors, GH, 140);
+      p.push(this._zoneChip(vm, level, pos[0], pos[1], 140, z, i));
     });
     // weather + outdoor chip
     const raining = vm.rain.raining;
@@ -507,8 +669,10 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const G = GHc;
     p.push('<rect class="gh" x="' + G.x + '" y="' + G.y + '" width="' + G.w + '" height="' + G.h + '" rx="16"/>');
     p.push(this._windwardGlows(vm, level, glowBandsC(G)));
-    p.push('<text class="side-lbl" x="' + (G.x + G.w / 2) + '" y="' + (G.y + G.h / 2 - 6) + '" text-anchor="middle">溫室（俯視示意）</text>');
-    p.push('<text class="wx-s" x="' + (G.x + G.w / 2) + '" y="' + (G.y + G.h / 2 + 12) + '" text-anchor="middle">' + (up ? "實條＝上捲揚（屋簷）" : "實條＝下捲揚（側牆）") + " · 淡軌＝另一層參考</text>");
+    if (vm.zones.length <= 3) {
+      p.push('<text class="side-lbl" x="' + (G.x + G.w / 2) + '" y="' + (G.y + G.h / 2 - 6) + '" text-anchor="middle">溫室（俯視示意）</text>');
+      p.push('<text class="wx-s" x="' + (G.x + G.w / 2) + '" y="' + (G.y + G.h / 2 + 12) + '" text-anchor="middle">' + (up ? "實條＝上捲揚（屋簷）" : "實條＝下捲揚（側牆）") + " · 淡軌＝另一層參考</text>");
+    }
     // strips (compact greenhouse; ghost labels omitted to free interior space)
     const sx = G.x + 30, swd = G.w - 60;
     p.push(this._hStrip(vm, level, "北", sx, G.y - 18, swd, up, "above", true));
@@ -524,15 +688,11 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     p.push(this._vStrip(vm, level, "東", G.x + G.w + 8, vy, vht, up, "right", true));
     p.push(this._vStrip(vm, level, "東", G.x + G.w - 16, vy, vht, !up, "left", true));
     p.push(this._sideLbl(vm, level, "東", G.x + G.w + 14, G.y + 18, "middle"));
-    // zone chips (G-relative; avoid the center label)
-    const zonePos = [
-      [G.x + 34, G.y + 24],
-      [G.x + G.w - 164, G.y + 24],
-      [G.x + 104, G.y + G.h - 84],
-    ];
+    // zone chips (approved slots for ≤3; grid beyond — center title hidden then)
+    const zAnchors = compactZoneAnchors(vm.zones.length, G);
     vm.zones.forEach((z, i) => {
-      const pos = zonePos[i] || zonePos[i % zonePos.length];
-      p.push(this._zoneChip(vm, level, pos[0], pos[1], 130, z));
+      const pos = this._zonePos(z, i, zAnchors, G, 130);
+      p.push(this._zoneChip(vm, level, pos[0], pos[1], 130, z, i));
     });
     // bottom info band: compass + outdoor station (moved out of the greenhouse
     // area so neither constrains the greenhouse width)

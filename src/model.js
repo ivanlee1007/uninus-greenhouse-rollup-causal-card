@@ -140,8 +140,44 @@ export const DEFAULT_CONFIG = Object.freeze({
   show_rules: true,
 });
 
+// Resolve the sensor-station list. A user-provided `zones` array is the source
+// of truth (variable count, 1..N stations); when absent/empty we fall back to the
+// built-in 靜安 default stations (backward compatible). Each station binds optional
+// temp/humd/lux entity ids (blank = unbound) and an optional list of roll-up sides.
+function resolveZones(c) {
+  const userZones = Array.isArray(c.zones) ? c.zones.filter((z) => z && typeof z === "object") : [];
+  if (userZones.length) {
+    return userZones.map((uz, i) => {
+      const px = uz.px == null || uz.px === "" ? null : Number(uz.px);
+      const py = uz.py == null || uz.py === "" ? null : Number(uz.py);
+      return {
+        key: str(uz.key, "z" + (i + 1)),
+        label: str(uz.label, "感測站 " + (i + 1)),
+        sides: Array.isArray(uz.sides) ? uz.sides.filter((s) => SIDES.includes(s)) : [],
+        temp: isEntity(uz.temp) ? uz.temp.trim() : "",
+        humd: isEntity(uz.humd) ? uz.humd.trim() : "",
+        lux: isEntity(uz.lux) ? uz.lux.trim() : "",
+        // Drag-placed position, normalised 0..1 against the greenhouse rect so the
+        // same slot works in both wide and compact layouts. null = auto-anchor.
+        px: Number.isFinite(px) ? px : null,
+        py: Number.isFinite(py) ? py : null,
+      };
+    });
+  }
+  return DEFAULT_CONFIG.zones.map((dz) => ({
+    key: dz.key,
+    label: dz.label,
+    sides: [...dz.sides],
+    temp: dz.temp,
+    humd: dz.humd,
+    lux: "",
+    px: null,
+    py: null,
+  }));
+}
+
 // Merge a user config over the defaults. Entity fields fall back to the default
-// when blank/invalid; zones are merged positionally (label/sides/text overridable).
+// when blank/invalid; the sensor-station list comes from resolveZones().
 export function normalizeConfig(raw) {
   const c = raw && typeof raw === "object" ? raw : {};
   const pickEntity = (v, fallback) => (isEntity(v) ? v.trim() : fallback);
@@ -158,17 +194,7 @@ export function normalizeConfig(raw) {
   for (const key of Object.keys(DEFAULT_CONFIG.th)) {
     th[key] = pickEntity(c.th?.[key], DEFAULT_CONFIG.th[key]);
   }
-  const zones = DEFAULT_CONFIG.zones.map((dz, i) => {
-    const uz = Array.isArray(c.zones) ? c.zones[i] : null;
-    const sides = Array.isArray(uz?.sides) && uz.sides.length ? uz.sides.filter((s) => SIDES.includes(s)) : [...dz.sides];
-    return {
-      key: str(uz?.key, dz.key),
-      label: str(uz?.label, dz.label),
-      sides: sides.length ? sides : [...dz.sides],
-      temp: pickEntity(uz?.temp, dz.temp),
-      humd: pickEntity(uz?.humd, dz.humd),
-    };
-  });
+  const zones = resolveZones(c);
   return {
     type: DEFAULT_CONFIG.type,
     title: str(c.title, ""),
@@ -278,8 +304,11 @@ export function resolveRollup(hass, rawConfig) {
     key: z.key,
     label: z.label,
     sides: [...z.sides],
-    t: numOf(states, z.temp),
-    h: numOf(states, z.humd),
+    t: z.temp ? numOf(states, z.temp) : null,
+    h: z.humd ? numOf(states, z.humd) : null,
+    lux: z.lux ? numOf(states, z.lux) : null,
+    px: z.px,
+    py: z.py,
   }));
 
   // Thresholds

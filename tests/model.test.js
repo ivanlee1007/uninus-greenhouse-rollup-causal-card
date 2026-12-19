@@ -84,12 +84,35 @@ test("normalizeConfig falls back to defaults and rejects bad entities", () => {
   assert.deepEqual(c.zones[0].sides, ["北", "西"]);
 });
 
-test("normalizeConfig keeps valid overrides", () => {
+test("normalizeConfig keeps valid overrides (user zones are source of truth)", () => {
   const c = normalizeConfig({ wind_speed: "sensor.my_wind", zones: [{ label: "自訂", sides: ["東"], temp: "sensor.t", humd: "sensor.h" }] });
   assert.equal(c.wind_speed, "sensor.my_wind");
+  assert.equal(c.zones.length, 1); // variable count — no positional fallback to defaults
   assert.equal(c.zones[0].label, "自訂");
   assert.deepEqual(c.zones[0].sides, ["東"]);
-  assert.equal(c.zones[1].label, DEFAULT_CONFIG.zones[1].label); // positional fallback
+  assert.equal(c.zones[0].temp, "sensor.t");
+  assert.equal(c.zones[0].lux, ""); // lux optional → empty when unbound
+});
+
+test("normalizeConfig supports variable station count + lux + optional sides", () => {
+  const d = normalizeConfig({});
+  assert.equal(d.zones.length, 3); // no zones → built-in 靜安 defaults
+  assert.equal(d.zones[0].lux, "");
+  assert.deepEqual(d.zones[0].sides, ["北", "西"]);
+  const u = normalizeConfig({
+    zones: [
+      { label: "A", sides: ["北", "東"], temp: "sensor.a_t", humd: "sensor.a_h", lux: "sensor.a_l" },
+      { label: "B", temp: "sensor.b_t" },
+      { label: "C" },
+    ],
+  });
+  assert.equal(u.zones.length, 3);
+  assert.equal(u.zones[0].lux, "sensor.a_l");
+  assert.deepEqual(u.zones[0].sides, ["北", "東"]);
+  assert.deepEqual(u.zones[1].sides, []); // optional sides → empty
+  assert.equal(u.zones[1].humd, ""); // unbound → empty
+  assert.equal(u.zones[2].temp, ""); // fully unbound station
+  assert.equal(u.zones[2].label, "C");
 });
 
 test("resolveRollup reads environment, zones, thresholds from hass", () => {

@@ -228,8 +228,8 @@ const STYLES = `
   .zone-chip{fill:color-mix(in srgb,var(--text) 4%,transparent);stroke:var(--divider);stroke-width:1}
   .zone-t{font-size:15px;font-weight:800;fill:var(--text);pointer-events:none}
   .zone-v{font-size:12.5px;pointer-events:none}
-  .wx-t{font-size:14px;font-weight:700;fill:var(--text);pointer-events:none}
-  .wx-s{font-size:10.5px;fill:var(--sec);pointer-events:none}
+  .wx-t{font-size:15px;font-weight:800;fill:var(--text);pointer-events:none}
+  .wx-s{font-size:12.5px;fill:var(--sec);pointer-events:none}
   .compass-t{font-size:15px;font-weight:800;fill:var(--sec);pointer-events:none}
   .ghost-lbl{font-size:12px;fill:var(--sec);opacity:.65;pointer-events:none}
 

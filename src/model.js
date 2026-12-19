@@ -97,6 +97,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   title: "",
   theme: "auto",
   level: "up", // 'up' | 'down' — one instance per level (two on the dashboard)
+  north_dir: "up", // 'up'|'right'|'down'|'left' — 北側畫在畫面哪條邊（純視覺；判定不變）
 
   cover: Object.freeze({
     up_north: "cover.bei_shang_juan_yang",
@@ -251,6 +252,7 @@ export function normalizeConfig(raw) {
     title: str(c.title, ""),
     theme: ["auto", "light", "dark"].includes(c.theme) ? c.theme : "auto",
     level: c.level === "down" ? "down" : "up",
+    north_dir: ["up", "right", "down", "left"].includes(c.north_dir) ? c.north_dir : "up",
     cover,
     pos,
     wind_speed: pickEntity(c.wind_speed, DEFAULT_CONFIG.wind_speed),
@@ -447,7 +449,7 @@ export function resolveRollup(hass, rawConfig) {
   }
   if (snapshotMax) snapshot = fmtLocalStamp(snapshotMax);
 
-  return { cfg, level: cfg.level, wind: { ms: windMs, dirText: windDirText, dir: windDir }, rain: { text: rainText, raining, boolOn: rainBool === "on", mismatch: rainMismatch }, out: { t: outT, h: outH }, zones, th, covers, rollups, auto, feed, snapshot };
+  return { cfg, level: cfg.level, north_dir: cfg.north_dir, wind: { ms: windMs, dirText: windDirText, dir: windDir }, rain: { text: rainText, raining, boolOn: rainBool === "on", mismatch: rainMismatch }, out: { t: outT, h: outH }, zones, th, covers, rollups, auto, feed, snapshot };
 }
 
 // ---- pure domain logic over the view model (unit-testable) ----

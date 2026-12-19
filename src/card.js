@@ -57,8 +57,31 @@ function lengthenArrow(h, t, gh, vbW, vbH) {
   }
   return [Math.round(hx), Math.round(hy), Math.round(tx), Math.round(ty)];
 }
-// Windward glow bands per side (x, y, w, h).
-const GLOW_BANDS = { 北: [182, 76, 396, 42], 南: [182, 402, 396, 42], 西: [126, 136, 42, 258], 東: [590, 136, 42, 258] };
+// Windward glow bands per EDGE slot (x, y, w, h), keyed by screen angle
+// (0=top, 90=right, 180=bottom, 270=left). north_dir reassigns which side is
+// drawn on each edge; band geometry follows the edge, not the side name.
+const GLOW_BANDS = { 0: [182, 76, 396, 42], 90: [590, 136, 42, 258], 180: [182, 402, 396, 42], 270: [126, 136, 42, 258] };
+// ---- north_dir (compass orientation) ------------------------------------
+// The greenhouse rect stays fixed on screen; north_dir only changes WHICH side's
+// info (strip/label/glow/wind-arrow) is drawn on which screen edge. No geometric
+// rotation — all text stays level. Sides keep compass order 北→東→南→西 (clockwise),
+// so rotating the north reference by phi reassigns sides to the four edges.
+const NORTH_DIR_DEG = { up: 0, right: 90, down: 180, left: 270 };
+const DIRS_8 = ["北", "東北", "東", "東南", "南", "西南", "西", "西北"];
+const DIR_DEG = { 北: 0, 東北: 45, 東: 90, 東南: 135, 南: 180, 西南: 225, 西: 270, 西北: 315 };
+// Side drawn on the edge at screen angle edgeDeg (0=top, 90=right, 180=bottom, 270=left).
+function sideForEdge(phi, edgeDeg) {
+  const a = (((edgeDeg - phi) % 360) + 360) % 360;
+  return SIDES[(a / 90) % 4];
+}
+// Wind arrow for wind FROM compass dir, with north reference rotated by phi. The 8
+// base arrow slots are hand-tuned per screen corner/edge, so pick the slot matching
+// the wind's screen angle (θ_dir + phi) — reuses tuned positions, no coord rotation.
+function pickWindArrow(arrows, dir, phi) {
+  const eff = DIR_DEG[dir] === undefined ? "東" : dir;
+  const a = (((DIR_DEG[eff] + phi) % 360) + 360) % 360;
+  return arrows[DIRS_8[Math.round(a / 45) % 8]] || arrows["東"];
+}
 // Zone chip anchor positions (default 3 zones; extra zones reuse positions).
 const ZONE_POS = [
   [166, 118],
@@ -106,11 +129,12 @@ function windArrowsC(G) {
   };
 }
 function glowBandsC(G) {
+  // keyed by edge angle (0=top, 90=right, 180=bottom, 270=left)
   return {
-    北: [G.x + 26, G.y - 20, G.w - 52, 40],
-    南: [G.x + 26, G.y + G.h - 20, G.w - 52, 40],
-    西: [G.x - 20, G.y + 36, 40, G.h - 72],
-    東: [G.x + G.w - 20, G.y + 36, 40, G.h - 72],
+    0: [G.x + 26, G.y - 20, G.w - 52, 40],
+    90: [G.x + G.w - 20, G.y + 36, 40, G.h - 72],
+    180: [G.x + 26, G.y + G.h - 20, G.w - 52, 40],
+    270: [G.x - 20, G.y + 36, 40, G.h - 72],
   };
 }
 
@@ -720,10 +744,13 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   }
 
   _windwardGlows(vm, level, bands) {
+    const phi = NORTH_DIR_DEG[vm.north_dir] || 0;
+    const ws = windwardSides(level, vm);
     const B = bands || GLOW_BANDS;
-    return windwardSides(level, vm)
-      .map((s) => {
-        const b = B[s];
+    return [0, 90, 180, 270]
+      .map((edgeDeg) => {
+        if (!ws.includes(sideForEdge(phi, edgeDeg))) return "";
+        const b = B[edgeDeg];
         if (!b) return "";
         return '<rect x="' + b[0] + '" y="' + b[1] + '" width="' + b[2] + '" height="' + b[3] + '" rx="10" fill="color-mix(in srgb, var(--amber) 13%, transparent)"/>';
       })
@@ -733,27 +760,31 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   _plan(vm, level) {
     const p = [];
     const up = level === "up";
+    const phi = NORTH_DIR_DEG[vm.north_dir] || 0;
+    const sinP = Math.sin((phi * Math.PI) / 180), cosP = Math.cos((phi * Math.PI) / 180);
+    const topS = sideForEdge(phi, 0), rightS = sideForEdge(phi, 90), botS = sideForEdge(phi, 180), leftS = sideForEdge(phi, 270);
     p.push('<rect class="gh" x="' + GH.x + '" y="' + GH.y + '" width="' + GH.w + '" height="' + GH.h + '" rx="16"/>');
     p.push(this._windwardGlows(vm, level));
     if (vm.zones.length <= 3) {
       p.push('<text class="side-lbl" x="' + (GH.x + GH.w / 2) + '" y="' + (GH.y + GH.h / 2 - 6) + '" text-anchor="middle">溫室（俯視示意）</text>');
       p.push('<text class="wx-s" x="' + (GH.x + GH.w / 2) + '" y="' + (GH.y + GH.h / 2 + 12) + '" text-anchor="middle">' + (up ? "實條＝上捲揚（屋簷）" : "實條＝下捲揚（側牆）") + " · 淡軌＝另一層參考</text>");
     }
-    // compass
-    p.push('<g><circle cx="66" cy="66" r="24" fill="none" stroke="var(--divider)" stroke-width="1.5"/><path d="M66 48 L60 66 L66 62 L72 66 Z" fill="var(--red)"/><text class="compass-t" x="66" y="42" text-anchor="middle">北</text></g>');
-    // Fixed semantic slots: OUTER = 上捲揚 (eaves), INNER = 下捲揚 (side wall).
-    p.push(this._hStrip(vm, "up", "北", 190, 82, 380, up, "above"));
-    p.push(this._hStrip(vm, "down", "北", 190, 106, 380, !up, "below"));
-    p.push(this._sideLbl(vm, level, "北", 176, 99, "end"));
-    p.push(this._hStrip(vm, "up", "南", 190, 436, 380, up, "below"));
-    p.push(this._hStrip(vm, "down", "南", 190, 412, 380, !up, "above"));
-    p.push(this._sideLbl(vm, level, "南", 176, 429, "end"));
-    p.push(this._vStrip(vm, "up", "西", 132, 140, 250, up, "left"));
-    p.push(this._vStrip(vm, "down", "西", 156, 140, 250, !up, "right"));
-    p.push(this._sideLbl(vm, level, "西", 134, 122, "middle"));
-    p.push(this._vStrip(vm, "up", "東", 620, 140, 250, up, "right"));
-    p.push(this._vStrip(vm, "down", "東", 596, 140, 250, !up, "left"));
-    p.push(this._sideLbl(vm, level, "東", 626, 122, "middle"));
+    // compass — needle points at north_dir; 北 label stays level at the tip
+    p.push('<g><circle cx="66" cy="66" r="24" fill="none" stroke="var(--divider)" stroke-width="1.5"/><path d="M66 48 L60 66 L66 62 L72 66 Z" fill="var(--red)"' + (phi ? ' transform="rotate(' + phi + ' 66 66)"' : '') + '/><text class="compass-t" x="' + (66 + 30 * sinP).toFixed(1) + '" y="' + (66 - 30 * cosP).toFixed(1) + '" text-anchor="middle" dominant-baseline="central">北</text></g>');
+    // Each screen edge draws the side north_dir assigns to it (edge geometry fixed).
+    // OUTER = 上捲揚 (eaves), INNER = 下捲揚 (side wall).
+    p.push(this._hStrip(vm, "up", topS, 190, 82, 380, up, "above"));
+    p.push(this._hStrip(vm, "down", topS, 190, 106, 380, !up, "below"));
+    p.push(this._sideLbl(vm, level, topS, 176, 99, "end"));
+    p.push(this._hStrip(vm, "up", botS, 190, 436, 380, up, "below"));
+    p.push(this._hStrip(vm, "down", botS, 190, 412, 380, !up, "above"));
+    p.push(this._sideLbl(vm, level, botS, 176, 429, "end"));
+    p.push(this._vStrip(vm, "up", leftS, 132, 140, 250, up, "left"));
+    p.push(this._vStrip(vm, "down", leftS, 156, 140, 250, !up, "right"));
+    p.push(this._sideLbl(vm, level, leftS, 134, 122, "middle"));
+    p.push(this._vStrip(vm, "up", rightS, 620, 140, 250, up, "right"));
+    p.push(this._vStrip(vm, "down", rightS, 596, 140, 250, !up, "left"));
+    p.push(this._sideLbl(vm, level, rightS, 626, 122, "middle"));
     // zone chips (approved slots for ≤3; grid beyond — center title hidden then)
     const zAnchors = wideZoneAnchors(vm.zones.length);
     vm.zones.forEach((z, i) => {
@@ -776,7 +807,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const windCol = this._windCol(vm, level);
     const windMs = vm.wind.ms === null ? 0 : vm.wind.ms;
     const sw = Math.min(2 + windMs * 0.42, 9) * 2;
-    const A = WIND_ARROWS[vm.wind.dir] || WIND_ARROWS["東"];
+    const A = pickWindArrow(WIND_ARROWS, vm.wind.dir, phi);
     const [Hx, Hy, Tx, Ty] = lengthenArrow(A.h, A.t, GH, 780, 512);
     const wdx = Hx - Tx, wdy = Hy - Ty, wlen = Math.hypot(wdx, wdy) || 1;
     const wux = wdx / wlen, wuy = wdy / wlen, wpx = -wuy, wpy = wux;
@@ -814,27 +845,31 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const p = [];
     const up = level === "up";
     const G = GHc;
+    const phi = NORTH_DIR_DEG[vm.north_dir] || 0;
+    const sinP = Math.sin((phi * Math.PI) / 180), cosP = Math.cos((phi * Math.PI) / 180);
+    const topS = sideForEdge(phi, 0), rightS = sideForEdge(phi, 90), botS = sideForEdge(phi, 180), leftS = sideForEdge(phi, 270);
     p.push('<rect class="gh" x="' + G.x + '" y="' + G.y + '" width="' + G.w + '" height="' + G.h + '" rx="16"/>');
     p.push(this._windwardGlows(vm, level, glowBandsC(G)));
     if (vm.zones.length <= 3) {
       p.push('<text class="side-lbl" x="' + (G.x + G.w / 2) + '" y="' + (G.y + G.h / 2 - 6) + '" text-anchor="middle">溫室（俯視示意）</text>');
       p.push('<text class="wx-s" x="' + (G.x + G.w / 2) + '" y="' + (G.y + G.h / 2 + 12) + '" text-anchor="middle">' + (up ? "實條＝上捲揚（屋簷）" : "實條＝下捲揚（側牆）") + " · 淡軌＝另一層參考</text>");
     }
-    // strips (compact greenhouse; ghost labels omitted to free interior space)
+    // strips — each edge draws the side north_dir assigns to it (geometry fixed;
+    // ghost labels omitted to free interior space)
     const sx = G.x + 30, swd = G.w - 60;
-    p.push(this._hStrip(vm, "up", "北", sx, G.y - 18, swd, up, "above", true));
-    p.push(this._hStrip(vm, "down", "北", sx, G.y + 6, swd, !up, "below", true));
-    p.push(this._sideLbl(vm, level, "北", G.x + 20, G.y - 2, "end"));
-    p.push(this._hStrip(vm, "up", "南", sx, G.y + G.h + 8, swd, up, "below", true));
-    p.push(this._hStrip(vm, "down", "南", sx, G.y + G.h - 16, swd, !up, "above", true));
-    p.push(this._sideLbl(vm, level, "南", G.x + 20, G.y + G.h + 6, "end"));
+    p.push(this._hStrip(vm, "up", topS, sx, G.y - 18, swd, up, "above", true));
+    p.push(this._hStrip(vm, "down", topS, sx, G.y + 6, swd, !up, "below", true));
+    p.push(this._sideLbl(vm, level, topS, G.x + 20, G.y - 2, "end"));
+    p.push(this._hStrip(vm, "up", botS, sx, G.y + G.h + 8, swd, up, "below", true));
+    p.push(this._hStrip(vm, "down", botS, sx, G.y + G.h - 16, swd, !up, "above", true));
+    p.push(this._sideLbl(vm, level, botS, G.x + 20, G.y + G.h + 6, "end"));
     const vy = G.y + 34, vht = G.h - 68;
-    p.push(this._vStrip(vm, "up", "西", G.x - 18, vy, vht, up, "left", true));
-    p.push(this._vStrip(vm, "down", "西", G.x + 6, vy, vht, !up, "right", true));
-    p.push(this._sideLbl(vm, level, "西", G.x - 14, G.y + 18, "middle"));
-    p.push(this._vStrip(vm, "up", "東", G.x + G.w + 8, vy, vht, up, "right", true));
-    p.push(this._vStrip(vm, "down", "東", G.x + G.w - 16, vy, vht, !up, "left", true));
-    p.push(this._sideLbl(vm, level, "東", G.x + G.w + 14, G.y + 18, "middle"));
+    p.push(this._vStrip(vm, "up", leftS, G.x - 18, vy, vht, up, "left", true));
+    p.push(this._vStrip(vm, "down", leftS, G.x + 6, vy, vht, !up, "right", true));
+    p.push(this._sideLbl(vm, level, leftS, G.x - 14, G.y + 18, "middle"));
+    p.push(this._vStrip(vm, "up", rightS, G.x + G.w + 8, vy, vht, up, "right", true));
+    p.push(this._vStrip(vm, "down", rightS, G.x + G.w - 16, vy, vht, !up, "left", true));
+    p.push(this._sideLbl(vm, level, rightS, G.x + G.w + 14, G.y + 18, "middle"));
     // zone chips (approved slots for ≤3; grid beyond — center title hidden then)
     const zAnchors = compactZoneAnchors(vm.zones.length, G);
     vm.zones.forEach((z, i) => {
@@ -850,8 +885,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     p.push(
       '<g><rect class="zone-chip" x="' + G.x + '" y="' + oy + '" width="' + G.w + '" height="62" rx="9"/>' +
         '<circle cx="' + ccx + '" cy="' + ccy + '" r="16" fill="none" stroke="var(--divider)" stroke-width="1.5"/>' +
-        '<path d="M' + ccx + " " + (ccy - 11) + " L" + (ccx - 5) + " " + (ccy + 3) + " L" + ccx + " " + ccy + " L" + (ccx + 5) + " " + (ccy + 3) + ' Z" fill="var(--red)"/>' +
-        '<text class="compass-t" x="' + ccx + '" y="' + (oy + 15) + '" text-anchor="middle">北</text>' +
+        '<path d="M' + ccx + " " + (ccy - 11) + " L" + (ccx - 5) + " " + (ccy + 3) + " L" + ccx + " " + ccy + " L" + (ccx + 5) + " " + (ccy + 3) + ' Z" fill="var(--red)"' + (phi ? ' transform="rotate(' + phi + " " + ccx + " " + ccy + ')"' : '') + '/>' +
+        '<text class="compass-t" x="' + (ccx + 24 * sinP).toFixed(1) + '" y="' + (ccy - 24 * cosP).toFixed(1) + '" text-anchor="middle" dominant-baseline="central">北</text>' +
         this._weatherIcon(G.x + 66, oy + 31, raining) +
         '<text class="wx-t" x="' + (G.x + 90) + '" y="' + (oy + 23) + '">戶外站</text>' +
         '<text class="wx-s" x="' + (G.x + 90) + '" y="' + (oy + 43) + '">' + (vm.out.t === null ? "—" : vm.out.t + "°C") + " · " + (vm.out.h === null ? "—" : vm.out.h + "%") + "</text>" +
@@ -864,7 +899,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const windMs = vm.wind.ms === null ? 0 : vm.wind.ms;
     const sw = Math.min(2 + windMs * 0.42, 9) * 2;
     const arrowsC = windArrowsC(G);
-    const A = arrowsC[vm.wind.dir] || arrowsC["東"];
+    const A = pickWindArrow(arrowsC, vm.wind.dir, phi);
     const [Hx, Hy, Tx, Ty] = lengthenArrow(A.h, A.t, G, 530, 540);
     const wdx = Hx - Tx, wdy = Hy - Ty, wlen = Math.hypot(wdx, wdy) || 1;
     const wux = wdx / wlen, wuy = wdy / wlen, wpx = -wuy, wpy = wux;

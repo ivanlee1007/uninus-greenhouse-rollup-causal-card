@@ -224,6 +224,12 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
       { value: "up", label: "上捲揚卡" },
       { value: "down", label: "下捲揚卡" },
     ], (v) => this._fire({ level: v })));
+    basic.appendChild(this._select("指北方向", c.north_dir || "up", [
+      { value: "up", label: "上為北" },
+      { value: "right", label: "右為北" },
+      { value: "down", label: "下為北" },
+      { value: "left", label: "左為北" },
+    ], (v) => this._fire({ north_dir: v })));
     basic.appendChild(this._select("主題", c.theme || "auto", THEME_OPTIONS, (v) => this._fire({ theme: v })));
     basic.appendChild(this._text("標題（留白＝預設）", c.title || "", (v) => this._fire({ title: v })));
     return basic;

@@ -36,10 +36,12 @@ export const TRIOS = Object.freeze({
   西: ["西", "西北", "西南"],
 });
 
-// Strong-wind CLOSE targets (condition 3). Differs from TRIOS — kept faithful to
-// the deployed automation configuration.
+// Strong-wind CLOSE targets (condition 3) for the upper roll-up (level=up):
+// per side, the wind directions that put it into the wind — that side's full
+// 90° sector (the cardinal plus its two adjacent inter-cardinal directions),
+// the same sector rule TRIOS uses for the lower roll-up.
 export const WIND_CLOSE_MAP = Object.freeze({
-  北: ["北", "西北"],
+  北: ["北", "東北", "西北"],
   南: ["南", "東南", "西南"],
   東: ["東", "東北", "東南"],
   西: ["西", "西北", "西南"],

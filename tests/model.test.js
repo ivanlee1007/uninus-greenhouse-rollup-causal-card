@@ -158,15 +158,23 @@ test("resolveRollup counts auto on/total and builds a best-effort feed", () => {
   assert.equal(row.inf, true);
 });
 
-test("windwardSides uses WIND_CLOSE_MAP for up and TRIOS for down", () => {
-  const vm = resolveRollup(hass, {}); // wind = 東
-  // up → WIND_CLOSE_MAP: 東 → [東,東北,東南]; sides among SIDES that include 東 → 東
-  assert.deepEqual(windwardSides("up", vm), ["東"]);
-  // down → TRIOS: 東 → [東,東北,東南]; → 東
-  assert.deepEqual(windwardSides("down", vm), ["東"]);
-  // sanity: maps differ for 北
-  assert.deepEqual(WIND_CLOSE_MAP["北"], ["北", "西北"]);
-  assert.deepEqual(TRIOS["北"], ["北", "東北", "西北"]);
+test("windwardSides marks the full windward sector (NE wind → 北+東) for both levels", () => {
+  // A 東北 (NE) wind puts the north AND east sides into the wind. Both the
+  // upper (WIND_CLOSE_MAP) and lower (TRIOS) maps use complete 90° sectors
+  // (cardinal + its two adjacent inter-cardinals), so both sides must be marked.
+  // Regression: 北 once lacked 東北, so an NE wind marked only 東.
+  const stNE = fakeStates();
+  stNE["sensor.wind_dir"] = { state: "東北", attributes: {}, last_changed: "2026-12-18T13:45:00+00:00" };
+  const vmNE = resolveRollup({ states: stNE }, {});
+  assert.deepEqual(windwardSides("up", vmNE), ["北", "東"]);
+  assert.deepEqual(windwardSides("down", vmNE), ["北", "東"]);
+  // Both maps follow the same complete-sector rule and now agree.
+  assert.deepEqual(WIND_CLOSE_MAP["北"], ["北", "東北", "西北"]);
+  assert.deepEqual(WIND_CLOSE_MAP, TRIOS);
+  // A pure east wind still marks only 東.
+  const vmE = resolveRollup(hass, {});
+  assert.deepEqual(windwardSides("up", vmE), ["東"]);
+  assert.deepEqual(windwardSides("down", vmE), ["東"]);
 });
 
 test("computeVerdict: up level blocked by wind (5.1≥5.0) + all zones below 20°C", () => {

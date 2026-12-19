@@ -694,18 +694,20 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       (fillH > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + fillH.toFixed(1) + '" rx="3" style="fill:var(--strip-open)"/>' : "") +
       '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (ST + 4) + '" height="' + (h + 4) + '" rx="4"/>';
     if (single) {
-      // compact: name at strip top, omit pos/meta text (frees mid-height for the
-      // wind arrow + speed capsule; exact position lives in the detail panel).
-      // v0.15.0: E/W-wind avoidance lifts the stacked label (shiftY, wide only —
-      // compact keeps the name at the strip top where the arrow never goes).
-      const dy = compact || shiftY == null ? 0 : shiftY;
-      const lblY = compact ? y + 14 : y + h / 2 - 6 + dy;
+      // v0.15.5: the compact E/W stack now matches the wide layout — full
+      // name/pos/prov centred on the strip with the same E/W-wind avoidance
+      // shift (user: 寬版的避讓規則在窄版要一體適用). The old compact
+      // "name at strip top, omit pos/meta" freed mid-height for the arrow but
+      // dropped the info. The prov font drops to 10px in compact only:
+      // 無法推定 measures 50.6px at 12px and the 530-wide viewBox leaves ~43px
+      // outside the E/W strips, so 12px would clip at the edge (10px = 42.2px).
+      const dy = shiftY == null ? 0 : shiftY;
+      const lblY = y + h / 2 - 6 + dy;
       return (
         '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
         '<text class="strip-lbl" x="' + lx + '" y="' + lblY + '" text-anchor="' + anchor + '">' + esc(c.name) + "</text>" +
-        (compact ? "" :
-          '<text class="strip-pos" x="' + lx + '" y="' + (y + h / 2 + 7 + dy) + '" text-anchor="' + anchor + '">' + posTxt + "</text>" +
-          '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19 + dy) + '" text-anchor="' + anchor + '">' + this._provBadge(c.prov) + "</text>") + "</g>"
+        '<text class="strip-pos" x="' + lx + '" y="' + (y + h / 2 + 7 + dy) + '" text-anchor="' + anchor + '">' + posTxt + "</text>" +
+        '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19 + dy) + '" text-anchor="' + anchor + '"' + (compact ? ' style="font-size:10px"' : '') + '>' + this._provBadge(c.prov) + "</text></g>"
       );
     }
     const showTxt = h >= 40;
@@ -947,9 +949,9 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     p.push(this._hStrip(vm, "up", botS, sx, G.y + G.h + 8, swd, upSolid, "below", true, effC === "南" ? 241 : null));
     p.push(this._hStrip(vm, "down", botS, sx, G.y + G.h - 16, swd, downSolid, "above", true));
     const vy = G.y + 34, vht = G.h - 68;
-    p.push(this._vStrip(vm, "up", leftS, G.x - 18, vy, vht, upSolid, "left", true));
+    p.push(this._vStrip(vm, "up", leftS, G.x - 18, vy, vht, upSolid, "left", true, effC === "西" ? -56 : null));
     p.push(this._vStrip(vm, "down", leftS, G.x + 6, vy, vht, downSolid, "right", true));
-    p.push(this._vStrip(vm, "up", rightS, G.x + G.w + 8, vy, vht, upSolid, "right", true));
+    p.push(this._vStrip(vm, "up", rightS, G.x + G.w + 8, vy, vht, upSolid, "right", true, effC === "東" ? -56 : null));
     p.push(this._vStrip(vm, "down", rightS, G.x + G.w - 16, vy, vht, downSolid, "left", true));
     // zone chips (approved slots for ≤3; grid beyond — center title hidden then)
     const zAnchors = compactZoneAnchors(vm.zones.length, G);

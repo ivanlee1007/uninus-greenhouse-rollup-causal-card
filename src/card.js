@@ -25,6 +25,8 @@ const esc = (s) =>
 
 // ---- plan geometry (V3/V4 coordinates; viewBox 0 0 780 512) ----
 const GH = { x: 150, y: 100, w: 460, h: 330 };
+// Minimal outdoor-chip footprint (v0.13.0): icon-free, zone-chip height.
+const OUT_W = 120, OUT_H = 36;
 const ST = 9;
 // Wind arrow placed on the windward side (8 positions), pointing inward (the
 // direction the wind blows toward). h=arrowhead tip (near greenhouse), t=tail (outer).
@@ -266,11 +268,7 @@ const STYLES = `
 
   @keyframes rain-fall{0%{transform:translateY(0);opacity:0}12%{opacity:.6}85%{opacity:.5}100%{transform:translateY(532px);opacity:0}}
   .raindrop{animation:rain-fall 1.15s linear infinite}
-  @keyframes chip-drop-fall{0%{transform:translateY(0);opacity:0}25%{opacity:.9}100%{transform:translateY(13px);opacity:0}}
-  .chip-drop{animation:chip-drop-fall .95s linear infinite}
-  @keyframes sun-pulse{0%,100%{opacity:1}50%{opacity:.72}}
-  .sun-core{animation:sun-pulse 3.2s ease-in-out infinite}
-  @media (prefers-reduced-motion:reduce){.raindrop,.chip-drop,.sun-core{animation:none !important}.raindrop{opacity:.5}}
+  @media (prefers-reduced-motion:reduce){.raindrop{animation:none !important}.raindrop{opacity:.5}}
 `;
 
 export class UninusGreenhouseRollupCausalCard extends HTMLElement {
@@ -759,37 +757,22 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     );
   }
 
-  // Outdoor station chip (shared by the wide corner slot and the compact
-  // free-placement slot): honest weather badge + drag handle (data-out).
+  // Outdoor station chip — minimal and icon-free (v0.13.0): 戶外站 label +
+  // rain badge on line 1, temp·humidity on line 2; zone-chip footprint. Badge
+  // colours follow the zone-chip temperature-pill rule: green = rain gate
+  // passes (沒下雨), red = gate blocks (下雨中). Amber ⚠ = the 下雨狀態
+  // toggle disagrees with the rain sensor.
   _outChip(vm, raining, x, y) {
+    const BW = 48;
     return (
-      '<g data-out="1"><rect class="zone-chip" x="' + x + '" y="' + y + '" width="132" height="62" rx="9"/>' +
-        this._weatherIcon(x + 26, y + 31, raining) +
-        '<text class="wx-t" x="' + (x + 50) + '" y="' + (y + 17) + '">戶外站</text>' +
-        '<text class="wx-s" x="' + (x + 50) + '" y="' + (y + 32) + '">' + (vm.out.t === null ? "—" : vm.out.t + "°C") + " · " + (vm.out.h === null ? "—" : vm.out.h + "%") + "</text>" +
-        '<rect x="' + (x + 46) + '" y="' + (y + 38) + '" width="48" height="17" rx="8.5" fill="' + (raining ? "var(--red)" : "var(--sec)") + '"/>' +
-        '<text x="' + (x + 70) + '" y="' + (y + 50.5) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:12px;font-weight:800">' + (raining ? "下雨中" : "無雨") + "</text>" +
-        (vm.rain.mismatch ? '<text x="' + (x + 99) + '" y="' + (y + 50.5) + '" fill="var(--amber)" style="font-size:10px;font-weight:800">⚠</text>' : "") + "</g>"
+      '<g data-out="1"><rect class="zone-chip" x="' + x + '" y="' + y + '" width="' + OUT_W + '" height="' + OUT_H + '" rx="8"/>' +
+        '<text class="wx-t" x="' + (x + 9) + '" y="' + (y + 15) + '">戶外站</text>' +
+        '<rect x="' + (x + OUT_W - 7 - BW) + '" y="' + (y + 4) + '" width="' + BW + '" height="15" rx="7.5" fill="' + (raining ? "var(--red)" : "var(--green)") + '"/>' +
+        '<text x="' + (x + OUT_W - 7 - BW / 2) + '" y="' + (y + 15) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:12px;font-weight:800">' + (raining ? "下雨中" : "沒下雨") + "</text>" +
+        '<text class="wx-s" x="' + (x + 9) + '" y="' + (y + 29) + '">' + (vm.out.t === null ? "—" : vm.out.t + "°C") + " · " + (vm.out.h === null ? "—" : vm.out.h + "%") + "</text>" +
+        (vm.rain.mismatch ? '<text x="' + (x + OUT_W - 7) + '" y="' + (y + 29) + '" text-anchor="end" fill="var(--amber)" style="font-size:10px;font-weight:800">⚠</text>' : "") + "</g>"
     );
   }
-  _weatherIcon(cx, cy, raining) {
-    // Honest weather: the card only knows rain/no-rain (rain sensor) — it does
-    // NOT know whether the sun is out, so never draw a sun. No rain -> no icon;
-    // the chip's neutral 無雨 badge carries the state.
-    if (!raining) return "";
-    return (
-      "<g>" +
-      '<ellipse cx="' + cx + '" cy="' + (cy - 4) + '" rx="15" ry="9.5" fill="#a9bcc9"/>' +
-      '<circle cx="' + (cx - 9) + '" cy="' + cy + '" r="7.5" fill="#a9bcc9"/>' +
-      '<circle cx="' + (cx + 9) + '" cy="' + cy + '" r="7.5" fill="#a9bcc9"/>' +
-      '<rect x="' + (cx - 9) + '" y="' + (cy - 4) + '" width="18" height="9" fill="#a9bcc9"/>' +
-      '<line class="chip-drop" x1="' + (cx - 6) + '" y1="' + (cy + 8) + '" x2="' + (cx - 7) + '" y2="' + (cy + 14) + '" stroke="#6fb0d6" stroke-width="2.2" stroke-linecap="round" style="animation-delay:0s"/>' +
-      '<line class="chip-drop" x1="' + cx + '" y1="' + (cy + 8) + '" x2="' + (cx - 1) + '" y2="' + (cy + 14) + '" stroke="#6fb0d6" stroke-width="2.2" stroke-linecap="round" style="animation-delay:0.35s"/>' +
-      '<line class="chip-drop" x1="' + (cx + 6) + '" y1="' + (cy + 8) + '" x2="' + (cx + 5) + '" y2="' + (cy + 14) + '" stroke="#6fb0d6" stroke-width="2.2" stroke-linecap="round" style="animation-delay:0.7s"/>' +
-      "</g>"
-    );
-  }
-
   _sideLbl(vm, level, side, x, y, anchor) {
     const w = windwardSides(level, vm).includes(side);
     return '<text class="side-lbl" x="' + x + '" y="' + y + '" text-anchor="' + anchor + '"' + (w ? ' style="fill:var(--amber)"' : "") + ">" + esc(side) + (w ? "·迎風" : "") + "</text>";
@@ -853,7 +836,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const raining = vm.rain.raining;
     // Outdoor chip: drag-placed via out_px/out_py (normalised against the plan
     // viewBox, clamped inside it) when present, else the default corner slot.
-    const OUT_W = 132, OUT_H = 62, VBW = 780, VBH = 512;
+    const VBW = 780, VBH = 512;
     let outX = 640, outY = 146;
     if (this._config.out_px != null && this._config.out_py != null) {
       const ccx = Math.max(0, (VBW - OUT_W) / VBW), ccy = Math.max(0, (VBH - OUT_H) / VBH);
@@ -950,7 +933,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         '<path d="M' + cmpx + " " + (cmpy - 11) + " L" + (cmpx - 5) + " " + (cmpy + 3) + " L" + cmpx + " " + cmpy + " L" + (cmpx + 5) + " " + (cmpy + 3) + ' Z" fill="var(--red)"' + (phi ? ' transform="rotate(' + phi + " " + cmpx + " " + cmpy + ')"' : '') + '/>' +
         '<text class="compass-t" x="' + (cmpx + 24 * sinP).toFixed(1) + '" y="' + (cmpy - 24 * cosP).toFixed(1) + '" text-anchor="middle" dominant-baseline="central">北</text></g>'
     );
-    const OUT_W = 132, OUT_H = 62;
     let outX = 382, outY = 462;
     if (this._config.out_px != null && this._config.out_py != null) {
       const clx = Math.max(0, (530 - OUT_W) / 530), cly = Math.max(0, (540 - OUT_H) / 540);

@@ -139,8 +139,14 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     wrap.className = "row";
     const lab = document.createElement("label");
     lab.textContent = label;
-    const tf = document.createElement("ha-textfield");
+    // Native text input: ha-textfield doesn't reliably show an editable box inside this
+    // editor's shadow DOM (HA may not have lazy-loaded the element when the editor renders),
+    // so use a native input styled like the native selects — it always renders and works.
+    const tf = document.createElement("input");
+    tf.type = "text";
     tf.value = value || "";
+    tf.placeholder = "留白＝預設";
+    tf.style.cssText = "width:100%;padding:6px;border-radius:8px;border:1px solid var(--divider-color,#ccc);background:var(--card-background-color,#fff);color:var(--primary-text-color,#15262e)";
     tf.addEventListener("input", (e) => onInput(e.target.value));
     wrap.appendChild(lab);
     wrap.appendChild(tf);

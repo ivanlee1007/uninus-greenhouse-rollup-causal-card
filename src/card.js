@@ -25,8 +25,10 @@ const esc = (s) =>
 
 // ---- plan geometry (V3/V4 coordinates; viewBox 0 0 780 512) ----
 const GH = { x: 150, y: 100, w: 460, h: 330 };
-// Minimal outdoor-chip footprint (v0.13.0): icon-free, zone-chip height.
-const OUT_W = 120, OUT_H = 36;
+// Minimal outdoor-chip footprint (v0.13.0): icon-free. OUT_H 36→40 (v0.15.7):
+// two lines of zone-matched type (15px label + 12.5px value) collide in 36px —
+// the zone chip's temp PILL masks its row overlap; bare text rows don't.
+const OUT_W = 120, OUT_H = 40;
 const ST = 9;
 // Wind arrow placed on the windward side (8 positions), pointing inward (the
 // direction the wind blows toward). h=arrowhead tip (near greenhouse), t=tail (outer).
@@ -791,8 +793,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         '<text class="wx-t" x="' + (x + 9) + '" y="' + (y + 15) + '">戶外站</text>' +
         '<rect x="' + (x + OUT_W - 7 - BW) + '" y="' + (y + 4) + '" width="' + BW + '" height="15" rx="7.5" fill="' + (raining ? "var(--red)" : "var(--green)") + '"/>' +
         '<text x="' + (x + OUT_W - 7 - BW / 2) + '" y="' + (y + 15) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:12px;font-weight:800">' + (raining ? "下雨中" : "沒下雨") + "</text>" +
-        '<text class="wx-s" x="' + (x + 9) + '" y="' + (y + 29) + '">' + (vm.out.t === null ? "—" : vm.out.t + "°C") + " · " + (vm.out.h === null ? "—" : vm.out.h + "%") + "</text>" +
-        (vm.rain.mismatch ? '<text x="' + (x + OUT_W - 7) + '" y="' + (y + 29) + '" text-anchor="end" fill="var(--amber)" style="font-size:10px;font-weight:800">⚠</text>' : "") + "</g>"
+        '<text class="wx-s" x="' + (x + 9) + '" y="' + (y + 33) + '">' + (vm.out.t === null ? "—" : vm.out.t + "°C") + " · " + (vm.out.h === null ? "—" : vm.out.h + "%") + "</text>" +
+        (vm.rain.mismatch ? '<text x="' + (x + OUT_W - 7) + '" y="' + (y + 33) + '" text-anchor="end" fill="var(--amber)" style="font-size:10px;font-weight:800">⚠</text>' : "") + "</g>"
     );
   }
   _sideLbl(vm, level, side, x, y, anchor) {

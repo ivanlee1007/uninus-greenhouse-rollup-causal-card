@@ -645,12 +645,15 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       // three pieces sit stacked together). The right-end pos/meta texts are gone.
       // v0.15.0: shiftX (N/S-wind avoidance) anchors the label's END 25px left
       // of the arrow axis instead of centring it over the strip.
+      // v0.15.1: the pos/prov tspans carry the SAME sizes as the E/W stack
+      // (.strip-pos 13px/700/sec colour; prov 12px/700 + state colour) — the
+      // plain combined line used to inherit .strip-lbl's 15px/800 for all parts.
       const cy = labelSide === "above" ? y - 5 : y + ST + 12;
       const lxl = shiftX != null ? shiftX : x + w / 2;
       const lan = shiftX != null ? "end" : "middle";
       return (
         '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
-        '<text class="strip-lbl" x="' + lxl + '" y="' + cy + '" text-anchor="' + lan + '">' + esc(c.name) + " " + posTxt + " " + this._provBadge(c.prov, 'font-weight="400"') + "</text></g>"
+        '<text class="strip-lbl" x="' + lxl + '" y="' + cy + '" text-anchor="' + lan + '">' + esc(c.name) + ' <tspan class="strip-pos">' + posTxt + '</tspan> ' + this._provBadge(c.prov, 'font-size="12" font-weight="700"') + "</text></g>"
       );
     }
     const showTxt = w >= 44;

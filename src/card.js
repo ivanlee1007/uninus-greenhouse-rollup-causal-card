@@ -177,11 +177,21 @@ const STYLES = `
   .causal-card.theme-dark .hp.auto{background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--sec)}
   .hp.idle{background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--sec)}
 
-  .verdict{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;border-radius:11px;padding:8px 12px;margin-bottom:10px;font-size:calc(var(--fs)*0.76);font-weight:800;background:color-mix(in srgb,var(--red) 10%,transparent);border:1px solid color-mix(in srgb,var(--red) 30%,transparent);color:var(--red)}
+  .verdict{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-radius:11px;padding:8px 12px;margin-bottom:10px;font-size:calc(var(--fs)*0.76);font-weight:800;background:color-mix(in srgb,var(--red) 10%,transparent);border:1px solid color-mix(in srgb,var(--red) 30%,transparent);color:var(--red)}
   .verdict.ok{background:color-mix(in srgb,var(--green) 10%,transparent);border-color:color-mix(in srgb,var(--green) 30%,transparent);color:var(--green)}
   .verdict.partial{background:color-mix(in srgb,var(--amber) 12%,transparent);border-color:color-mix(in srgb,var(--amber) 32%,transparent);color:var(--amber)}
   .causal-card.theme-dark .verdict.ok{background:color-mix(in srgb,var(--text) 7%,transparent);border-color:var(--divider);color:var(--sec)}
-  .verdict .v-sub{font-weight:600;color:var(--sec);font-size:calc(var(--fs)*0.64);width:100%}
+  .verdict .v-head{display:flex;align-items:center;gap:6px;flex:0 0 auto;white-space:nowrap}
+  .vpill{display:inline-flex;flex:0 0 auto;align-items:center;font-size:calc(var(--fs)*0.62);font-weight:600;line-height:1.35;padding:3px 9px;border-radius:999px;white-space:nowrap;border:1px solid transparent;color:var(--sec)}
+  .vpill b{font-weight:800}
+  .vpill.p-wind{background:color-mix(in srgb,var(--primary) 13%,var(--card-bg));border-color:color-mix(in srgb,var(--primary) 38%,var(--card-bg))}
+  .vpill.p-wind b{color:var(--primary)}
+  .vpill.p-temp{background:color-mix(in srgb,var(--red) 15%,var(--card-bg));border-color:color-mix(in srgb,var(--red) 55%,var(--card-bg))}
+  .vpill.p-temp b{color:var(--red)}
+  .vpill.p-windward{background:color-mix(in srgb,var(--amber) 15%,var(--card-bg));border-color:color-mix(in srgb,var(--amber) 38%,var(--card-bg))}
+  .vpill.p-windward b{color:var(--amber)}
+  .vpill.p-rain{background:color-mix(in srgb,#3d94ad 13%,var(--card-bg));border-color:color-mix(in srgb,#3d94ad 36%,var(--card-bg))}
+  .vpill.p-rain b{color:color-mix(in srgb,#3d94ad 85%,var(--text))}
   .verdict .v-tag{font-size:calc(var(--fs)*0.58);font-weight:800;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,currentColor 16%,transparent)}
 
   .plan-scroll{overflow-x:auto;margin-bottom:8px}
@@ -559,7 +569,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       const ico = v.st === "blocked" ? "⛔" : v.st === "partial" ? "⚠" : "✅";
       const cls = v.st === "ok" ? "ok" : v.st === "partial" ? "partial" : "";
       const tag = level === "both" ? '<span class="v-tag">' + (lv === "up" ? "上捲揚" : "下捲揚") + "</span>" : "";
-      return '<div class="verdict ' + cls + '"><span>' + ico + " " + tag + esc(v.head) + '</span><span class="v-sub">' + esc(v.sub) + "</span></div>";
+      const pills = (v.pills || []).map((x) => '<span class="vpill p-' + esc(x.type || "wind") + '">' + (x.k ? "<b>" + esc(x.k) + "</b> " : "") + esc(x.t) + "</span>").join("");
+      return '<div class="verdict ' + cls + '"><div class="v-head">' + ico + " " + tag + esc(v.head) + '</div>' + pills + "</div>";
     };
     return level === "both" ? one("up") + one("down") : one(level);
   }

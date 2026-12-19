@@ -529,38 +529,50 @@ export function computeVerdict(level, vm) {
   const windTxt = wind.length ? `${wind.join("·")}側迎風` : "無迎風側";
   const raining = vm.rain.raining;
   const range = zoneTempRange(vm);
+  // pills = [{k, t, type}] rendered as colored capsules; sub = pills joined (compat/tests).
+  const mk = (pl, st, head) => ({ st, head, pills: pl, sub: pl.map((x) => (x.k ? `${x.k} ${x.t}` : x.t)).join(" · ") });
+  const windPill = (tail) => (wind.length ? { k: "迎風", t: `${wind.join("·")}側 · ${tail}`, type: "windward" } : { k: "", t: "無迎風側", type: "windward" });
+  const pills = [];
 
   if (level === "up") {
     const over = vm.wind.ms !== null && vm.th.upWind !== null && vm.wind.ms >= vm.th.upWind;
     const low = vm.th.upLow;
     const below = range ? range.all.filter((t) => low !== null && t < low) : [];
-    const reasons = [];
-    if (raining) reasons.push("下雨中 → 雨閘門未過（雨閉系作用中）");
-    if (over) reasons.push(`風速 ${vm.wind.ms.toFixed(1)} ≥ ${vm.th.upWind} m/s（強風關閉）`);
-    if (range && low !== null && below.length === range.all.length) reasons.push(`${range.all.length} 區溫度 ${range.lo}–${range.hi}°C 全低於開啟閘門 ${low}°C`);
-    else if (below.length) reasons.push(`${below.length} 區溫度低於開啟閘門 ${low}°C`);
-    if (!reasons.length) return { st: "ok", head: "可開啟", sub: `沒下雨 · 風速未達關閉線 · 區溫達開啟閘門 · ${windTxt}（強風關閉目標）` };
-    return { st: "blocked", head: "開啟受阻", sub: reasons.join(" · ") + ` · ${windTxt}（強風關閉目標）` };
+    if (raining) pills.push({ k: "下雨", t: "雨閘門未過（雨閉系作用中）", type: "rain" });
+    if (over) pills.push({ k: "風速", t: `${vm.wind.ms.toFixed(1)} ≥ ${vm.th.upWind} m/s · 強風關閉`, type: "wind" });
+    if (range && low !== null && below.length === range.all.length) pills.push({ k: `${range.all.length} 區溫`, t: `${range.lo}–${range.hi}°C 全低於開啟閘門 ${low}°C`, type: "temp" });
+    else if (below.length) pills.push({ k: `${below.length} 區溫`, t: `低於開啟閘門 ${low}°C`, type: "temp" });
+    if (!pills.length) return mk([
+      { k: "", t: "沒下雨", type: "rain" },
+      { k: "風速", t: "未達關閉線", type: "wind" },
+      { k: "區溫", t: "達開啟閘門", type: "temp" },
+      windPill("強風關閉目標"),
+    ], "ok", "可開啟");
+    pills.push(windPill("強風關閉目標"));
+    return mk(pills, "blocked", "開啟受阻");
   }
 
   // down
   const exempt = vm.wind.ms !== null && vm.th.s1Wind !== null && vm.wind.ms < vm.th.s1Wind;
   const s2 = vm.th.s2Wind;
   const fullClose = vm.wind.ms !== null && s2 !== null && vm.wind.ms >= s2;
-  const reasons = [];
-  if (wind.length && !exempt) reasons.push(`風向守衛 ${windTxt} · 未豁免，阻擋該側開啟`);
-  else if (wind.length && exempt) reasons.push(`風向守衛 ${windTxt} · 經風速豁免不阻擋`);
-  if (raining && wind.length) reasons.push("下雨中 → 雨閉系作用中（迎風側）");
-  if (fullClose) reasons.push(`風速 ${vm.wind.ms.toFixed(1)} ≥ s2 ${s2} m/s → 迎風側全閉`);
+  if (wind.length && !exempt) pills.push({ k: "風向守衛", t: `${windTxt} · 未豁免，阻擋該側開啟`, type: "wind" });
+  else if (wind.length && exempt) pills.push({ k: "風向守衛", t: `${windTxt} · 經風速豁免不阻擋`, type: "wind" });
+  if (raining && wind.length) pills.push({ k: "下雨", t: "雨閉系作用中（迎風側）", type: "rain" });
+  if (fullClose) pills.push({ k: "風速", t: `${vm.wind.ms.toFixed(1)} ≥ s2 ${s2} m/s · 迎風側全閉`, type: "wind" });
   const s1Low = vm.th.s1Low;
   const s2Low = vm.th.s2Low;
   if (range) {
     const belowS2 = range.all.filter((t) => s2Low !== null && t < s2Low);
-    if (belowS2.length === range.all.length) reasons.push(`${range.all.length} 區溫度全低於 s1/s2 閘門（${s1Low}/${s2Low}°C）`);
-    else if (belowS2.length) reasons.push(`${belowS2.length} 區溫度低於 s2 閘門 ${s2Low}°C`);
+    if (belowS2.length === range.all.length) pills.push({ k: `${range.all.length} 區溫`, t: `全低於 s1/s2 閘門（${s1Low}/${s2Low}°C）`, type: "temp" });
+    else if (belowS2.length) pills.push({ k: `${belowS2.length} 區溫`, t: `低於 s2 閘門 ${s2Low}°C`, type: "temp" });
   }
-  if (!reasons.length) return { st: "ok", head: "可開啟", sub: `沒下雨 · 風向守衛通過 · 區溫達閘門` };
+  if (!pills.length) return mk([
+    { k: "", t: "沒下雨", type: "rain" },
+    { k: "風向守衛", t: "通過", type: "wind" },
+    { k: "區溫", t: "達閘門", type: "temp" },
+  ], "ok", "可開啟");
   // blocked if any hard blocker (rain on windward, guard not exempt, full close, or all zones below)
   const hardBlock = (raining && wind.length) || (wind.length && !exempt) || fullClose || (range && s2Low !== null && range.all.every((t) => t < s2Low));
-  return { st: hardBlock ? "blocked" : "partial", head: hardBlock ? "開啟受阻" : "部分受限", sub: reasons.join(" · ") };
+  return mk(pills, hardBlock ? "blocked" : "partial", hardBlock ? "開啟受阻" : "部分受限");
 }

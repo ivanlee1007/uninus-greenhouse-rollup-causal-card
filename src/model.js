@@ -142,6 +142,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   rain_boolean: "input_boolean.xia_yu_zhuang_tai",
   out_temp: "sensor.uss_6490_z9s1_ws_t_s_1",
   out_humd: "sensor.uss_6490_z9s1_ws_h_s_1",
+  out_px: null,
+  out_py: null,
 
   zones: Object.freeze([
     Object.freeze({ key: "z1", label: "1區(北、西)", sides: Object.freeze(["北", "西"]), temp: "sensor.uss_5320_z1s1_air4_temp_s_1", humd: "sensor.uss_5320_z1s1_air4_humd_s_1" }),
@@ -281,6 +283,8 @@ export function normalizeConfig(raw) {
     rain_boolean: pickEntity(c.rain_boolean, DEFAULT_CONFIG.rain_boolean),
     out_temp: pickEntity(c.out_temp, DEFAULT_CONFIG.out_temp),
     out_humd: pickEntity(c.out_humd, DEFAULT_CONFIG.out_humd),
+    out_px: typeof c.out_px === "number" && isFinite(c.out_px) ? c.out_px : null,
+    out_py: typeof c.out_py === "number" && isFinite(c.out_py) ? c.out_py : null,
     zones,
     rollups: resolveRollups(c),
     th,

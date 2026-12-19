@@ -108,8 +108,9 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     // preview card's own config-changed is not handled by HA). See card.js
     // _commitZones, which dispatches `uninus-rollup-layout`.
     this._onLayout = (e) => {
-      const zones = e.detail && e.detail.zones;
-      if (Array.isArray(zones) && zones.length) this._fire({ zones });
+      const d = (e && e.detail) || {};
+      if (Array.isArray(d.zones) && d.zones.length) this._fire({ zones: d.zones });
+      if (d.out_px != null || d.out_py != null) this._fire({ out_px: d.out_px, out_py: d.out_py });
     };
     document.addEventListener("uninus-rollup-layout", this._onLayout);
     this._render();

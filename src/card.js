@@ -393,6 +393,11 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this.dispatchEvent(new CustomEvent("uninus-rollup-layout", { detail: { zones }, bubbles: true, composed: true }));
     this._render(); // re-render the chip at its new position right away
   }
+  _commitOut(px, py) {
+    this._config = { ...this._config, out_px: px, out_py: py };
+    this.dispatchEvent(new CustomEvent("uninus-rollup-layout", { detail: { out_px: px, out_py: py }, bubbles: true, composed: true }));
+    this._render();
+  }
 
   _render() {
     if (!this._cardEl) return;
@@ -486,7 +491,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   }
 
   _wireDrag() {
-    this._cardEl.querySelectorAll("[data-zone]").forEach((g) => {
+    this._cardEl.querySelectorAll("[data-zone],[data-out]").forEach((g) => {
       g.classList.add("zone-drag");
       g.addEventListener("pointerdown", (e) => this._dragStart(e, g));
     });
@@ -497,8 +502,9 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   _dragStart(e, g) {
     if (e.isPrimary === false) return;
     const svg = g.closest("svg");
-    const idx = +g.dataset.zone;
-    if (!svg || !isFinite(idx)) return;
+    const isOut = g.dataset.out != null;
+    const idx = isOut ? -1 : +g.dataset.zone;
+    if (!svg || (!isOut && !isFinite(idx))) return;
     e.preventDefault();
     this._dragging = true; // suppress hass-driven re-renders for the drag duration
     // Keep pointer events flowing to this chip even if the pointer leaves it or
@@ -517,6 +523,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const ox = rect ? +rect.getAttribute("x") : 0;
     const oy = rect ? +rect.getAttribute("y") : 0;
     const cw = rect ? +rect.getAttribute("width") : 140;
+    const chh = rect ? +rect.getAttribute("height") : 36;
     const start = toSvg(e.clientX, e.clientY);
     // Listeners on document (not the chip): robust even if the pointer leaves the
     // chip, and guaranteed to fire so _dragging is always cleared on release.
@@ -532,9 +539,19 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       this._dragging = false;
       const p = toSvg(ev.clientX, ev.clientY);
       const nx = ox + (p.x - start.x), ny = oy + (p.y - start.y);
+      if (isOut) {
+        // Outdoor chip: normalise against the plan viewBox so it can sit anywhere
+        // in the plan (incl. the margin corners), clamped inside the viewBox.
+        const vb = (svg.getAttribute("viewBox") || "0 0 780 512").split(/[\s,]+/).map(Number);
+        const vbW = vb[2] || 780, vbH = vb[3] || 512;
+        const clampX = Math.max(0, (vbW - cw) / vbW);
+        const clampY = Math.max(0, (vbH - chh) / vbH);
+        this._commitOut(Math.max(0, Math.min(clampX, nx / vbW)), Math.max(0, Math.min(clampY, ny / vbH)));
+        return;
+      }
       const GHr = this._planGreenhouse(svg);
       const clampX = Math.max(0, (GHr.w - cw) / GHr.w);
-      const clampY = Math.max(0, (GHr.h - 36) / GHr.h);
+      const clampY = Math.max(0, (GHr.h - chh) / GHr.h);
       const cpx = Math.max(0, Math.min(clampX, (nx - GHr.x) / GHr.w));
       const cpy = Math.max(0, Math.min(clampY, (ny - GHr.y) / GHr.h));
       const zones = this._config.zones.map((z, i) => (i === idx ? { ...z, px: cpx, py: cpy } : z));
@@ -743,27 +760,21 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   }
 
   _weatherIcon(cx, cy, raining) {
-    if (raining) {
-      return (
-        "<g>" +
-        '<ellipse cx="' + cx + '" cy="' + (cy - 4) + '" rx="15" ry="9.5" fill="#a9bcc9"/>' +
-        '<circle cx="' + (cx - 9) + '" cy="' + cy + '" r="7.5" fill="#a9bcc9"/>' +
-        '<circle cx="' + (cx + 9) + '" cy="' + cy + '" r="7.5" fill="#a9bcc9"/>' +
-        '<rect x="' + (cx - 9) + '" y="' + (cy - 4) + '" width="18" height="9" fill="#a9bcc9"/>' +
-        '<line class="chip-drop" x1="' + (cx - 6) + '" y1="' + (cy + 8) + '" x2="' + (cx - 7) + '" y2="' + (cy + 14) + '" stroke="#6fb0d6" stroke-width="2.2" stroke-linecap="round" style="animation-delay:0s"/>' +
-        '<line class="chip-drop" x1="' + cx + '" y1="' + (cy + 8) + '" x2="' + (cx - 1) + '" y2="' + (cy + 14) + '" stroke="#6fb0d6" stroke-width="2.2" stroke-linecap="round" style="animation-delay:0.35s"/>' +
-        '<line class="chip-drop" x1="' + (cx + 6) + '" y1="' + (cy + 8) + '" x2="' + (cx + 5) + '" y2="' + (cy + 14) + '" stroke="#6fb0d6" stroke-width="2.2" stroke-linecap="round" style="animation-delay:0.7s"/>' +
-        "</g>"
-      );
-    }
-    let rays = "";
-    for (let i = 0; i < 8; i++) {
-      const a = (i * Math.PI) / 4;
-      const x1 = cx + Math.cos(a) * 11, y1 = cy + Math.sin(a) * 11;
-      const x2 = cx + Math.cos(a) * 15, y2 = cy + Math.sin(a) * 15;
-      rays += '<line x1="' + x1.toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + x2.toFixed(1) + '" y2="' + y2.toFixed(1) + '"/>';
-    }
-    return '<g><circle class="sun-core" cx="' + cx + '" cy="' + cy + '" r="8" fill="#f0b429"/><g stroke="#f0b429" stroke-width="2" stroke-linecap="round">' + rays + "</g></g>";
+    // Honest weather: the card only knows rain/no-rain (rain sensor) — it does
+    // NOT know whether the sun is out, so never draw a sun. No rain -> no icon;
+    // the chip's neutral 無雨 badge carries the state.
+    if (!raining) return "";
+    return (
+      "<g>" +
+      '<ellipse cx="' + cx + '" cy="' + (cy - 4) + '" rx="15" ry="9.5" fill="#a9bcc9"/>' +
+      '<circle cx="' + (cx - 9) + '" cy="' + cy + '" r="7.5" fill="#a9bcc9"/>' +
+      '<circle cx="' + (cx + 9) + '" cy="' + cy + '" r="7.5" fill="#a9bcc9"/>' +
+      '<rect x="' + (cx - 9) + '" y="' + (cy - 4) + '" width="18" height="9" fill="#a9bcc9"/>' +
+      '<line class="chip-drop" x1="' + (cx - 6) + '" y1="' + (cy + 8) + '" x2="' + (cx - 7) + '" y2="' + (cy + 14) + '" stroke="#6fb0d6" stroke-width="2.2" stroke-linecap="round" style="animation-delay:0s"/>' +
+      '<line class="chip-drop" x1="' + cx + '" y1="' + (cy + 8) + '" x2="' + (cx - 1) + '" y2="' + (cy + 14) + '" stroke="#6fb0d6" stroke-width="2.2" stroke-linecap="round" style="animation-delay:0.35s"/>' +
+      '<line class="chip-drop" x1="' + (cx + 6) + '" y1="' + (cy + 8) + '" x2="' + (cx + 5) + '" y2="' + (cy + 14) + '" stroke="#6fb0d6" stroke-width="2.2" stroke-linecap="round" style="animation-delay:0.7s"/>' +
+      "</g>"
+    );
   }
 
   _sideLbl(vm, level, side, x, y, anchor) {
@@ -827,14 +838,23 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     });
     // weather + outdoor chip
     const raining = vm.rain.raining;
+    // Outdoor chip: drag-placed via out_px/out_py (normalised against the plan
+    // viewBox, clamped inside it) when present, else the default corner slot.
+    const OUT_W = 132, OUT_H = 62, VBW = 780, VBH = 512;
+    let outX = 640, outY = 146;
+    if (this._config.out_px != null && this._config.out_py != null) {
+      const ccx = Math.max(0, (VBW - OUT_W) / VBW), ccy = Math.max(0, (VBH - OUT_H) / VBH);
+      outX = Math.max(0, Math.min(ccx, this._config.out_px)) * VBW;
+      outY = Math.max(0, Math.min(ccy, this._config.out_py)) * VBH;
+    }
     p.push(
-      '<g><rect class="zone-chip" x="640" y="146" width="132" height="62" rx="9"/>' +
-        this._weatherIcon(666, 177, raining) +
-        '<text class="wx-t" x="690" y="163">戶外站</text>' +
-        '<text class="wx-s" x="690" y="178">' + (vm.out.t === null ? "—" : vm.out.t + "°C") + " · " + (vm.out.h === null ? "—" : vm.out.h + "%") + "</text>" +
-        '<rect x="686" y="184" width="48" height="17" rx="8.5" fill="' + (raining ? "var(--red)" : "var(--green)") + '"/>' +
-        '<text x="710" y="196.5" text-anchor="middle" fill="var(--card-bg)" style="font-size:12px;font-weight:800">' + esc(vm.rain.text) + "</text>" +
-        (vm.rain.mismatch ? '<text x="739" y="196.5" fill="var(--amber)" style="font-size:10px;font-weight:800">⚠</text>' : "") + "</g>"
+      '<g data-out="1"><rect class="zone-chip" x="' + outX + '" y="' + outY + '" width="' + OUT_W + '" height="' + OUT_H + '" rx="9"/>' +
+        this._weatherIcon(outX + 26, outY + 31, raining) +
+        '<text class="wx-t" x="' + (outX + 50) + '" y="' + (outY + 17) + '">戶外站</text>' +
+        '<text class="wx-s" x="' + (outX + 50) + '" y="' + (outY + 32) + '">' + (vm.out.t === null ? "—" : vm.out.t + "°C") + " · " + (vm.out.h === null ? "—" : vm.out.h + "%") + "</text>" +
+        '<rect x="' + (outX + 46) + '" y="' + (outY + 38) + '" width="48" height="17" rx="8.5" fill="' + (raining ? "var(--red)" : "var(--sec)") + '"/>' +
+        '<text x="' + (outX + 70) + '" y="' + (outY + 50.5) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:12px;font-weight:800">' + (raining ? "下雨中" : "無雨") + "</text>" +
+        (vm.rain.mismatch ? '<text x="' + (outX + 99) + '" y="' + (outY + 50.5) + '" fill="var(--amber)" style="font-size:10px;font-weight:800">⚠</text>' : "") + "</g>"
     );
     // wind arrow (windward side, pointing inward), thickness ∝ wind speed
     const windCol = this._windCol(vm, level);
@@ -928,8 +948,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         this._weatherIcon(G.x + 66, oy + 31, raining) +
         '<text class="wx-t" x="' + (G.x + 90) + '" y="' + (oy + 23) + '">戶外站</text>' +
         '<text class="wx-s" x="' + (G.x + 90) + '" y="' + (oy + 43) + '">' + (vm.out.t === null ? "—" : vm.out.t + "°C") + " · " + (vm.out.h === null ? "—" : vm.out.h + "%") + "</text>" +
-        '<rect x="' + (G.x + 200) + '" y="' + (oy + 23) + '" width="64" height="19" rx="9.5" fill="' + (raining ? "var(--red)" : "var(--green)") + '"/>' +
-        '<text x="' + (G.x + 232) + '" y="' + (oy + 36.5) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:12px;font-weight:800">' + esc(vm.rain.text) + "</text>" +
+        '<rect x="' + (G.x + 200) + '" y="' + (oy + 23) + '" width="64" height="19" rx="9.5" fill="' + (raining ? "var(--red)" : "var(--sec)") + '"/>' +
+        '<text x="' + (G.x + 232) + '" y="' + (oy + 36.5) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:12px;font-weight:800">' + (raining ? "下雨中" : "無雨") + "</text>" +
         (vm.rain.mismatch ? '<text x="' + (G.x + 272) + '" y="' + (oy + 36.5) + '" fill="var(--amber)" style="font-size:11px;font-weight:800">⚠</text>' : "") + "</g>"
     );
     // wind arrow (windward side, pointing inward), thickness ∝ wind speed

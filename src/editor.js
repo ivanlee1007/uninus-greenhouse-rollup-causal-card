@@ -4,7 +4,7 @@
 // (dispatches `config-changed`); nothing here writes to Home Assistant. Uses the
 // native ha-entity-picker / ha-textfield frontend elements.
 
-import { THEME_OPTIONS, SIDES, DEFAULT_CONFIG } from "./model.js";
+import { THEME_OPTIONS, SIDES, DEFAULT_CONFIG, EDIT_STATE } from "./model.js";
 
 const esc = (s) =>
   String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -92,6 +92,11 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
   }
 
   disconnectedCallback() {
+    // Dialog closed — clear the shared editor UI state so the next session starts
+    // fresh. (The preview card may have been re-created many times during editing,
+    // but this editor element persists, so this fires only on a real close.)
+    EDIT_STATE.mode = false;
+    EDIT_STATE.locked = false;
     if (this._onLayout) {
       document.removeEventListener("uninus-rollup-layout", this._onLayout);
       this._onLayout = null;

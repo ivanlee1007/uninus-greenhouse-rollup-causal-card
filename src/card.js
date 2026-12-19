@@ -16,6 +16,7 @@ import {
   windwardSides,
   zoneOfSide,
   SIDES,
+  EDIT_STATE,
 } from "./model.js";
 
 const esc = (s) =>
@@ -220,8 +221,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._hass = null;
     this._selSide = null;
     this._vm = null;
-    this._editMode = false; // layout drag mode — only reachable in the card editor
-    this._locked = false; // freeze chip positions
+    this._editMode = EDIT_STATE.mode; // resume editor mode across preview re-creation
+    this._locked = EDIT_STATE.locked; // freeze chip positions
     this._feedOpen = false; // recent-action drawer open/closed — persisted across re-renders
     this._rulesOpen = false; // rules drawer open/closed
     this._dragging = false; // a chip drag is in progress — suppresses hass re-renders
@@ -373,8 +374,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._cardEl.querySelectorAll("[data-lb]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const act = btn.dataset.lb;
-        if (act === "toggle") this._editMode = !this._editMode;
-        else if (act === "lock") this._locked = !this._locked;
+        if (act === "toggle") { EDIT_STATE.mode = !EDIT_STATE.mode; this._editMode = EDIT_STATE.mode; }
+        else if (act === "lock") { EDIT_STATE.locked = !EDIT_STATE.locked; this._locked = EDIT_STATE.locked; }
         this._render();
       });
     });

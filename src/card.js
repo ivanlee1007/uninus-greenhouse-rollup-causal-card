@@ -80,10 +80,17 @@ function sideForEdge(phi, edgeDeg) {
 // Wind arrow for wind FROM compass dir, with north reference rotated by phi. The 8
 // base arrow slots are hand-tuned per screen corner/edge, so pick the slot matching
 // the wind's screen angle (θ_dir + phi) — reuses tuned positions, no coord rotation.
-function pickWindArrow(arrows, dir, phi) {
+// The arrow key actually drawn for a wind direction (north_dir rotation applied).
+// Drives wind-arrow text avoidance (v0.15.0): cardinal keys shift the outer
+// strip's label out of the arrow's path; oblique keys rely on side labels
+// drawing above the arrow instead.
+function windEffKey(dir, phi) {
   const eff = DIR_DEG[dir] === undefined ? "東" : dir;
   const a = (((DIR_DEG[eff] + phi) % 360) + 360) % 360;
-  return arrows[DIRS_8[Math.round(a / 45) % 8]] || arrows["東"];
+  return DIRS_8[Math.round(a / 45) % 8];
+}
+function pickWindArrow(arrows, dir, phi) {
+  return arrows[windEffKey(dir, phi)] || arrows["東"];
 }
 // Zone chip anchor positions (default 3 zones; extra zones reuse positions).
 const ZONE_POS = [
@@ -216,7 +223,7 @@ const STYLES = `
   .strip-lbl{font-size:15px;font-weight:800;fill:var(--text);pointer-events:none}
   .strip-pos{font-size:13px;font-weight:700;fill:var(--sec);pointer-events:none}
   .strip-meta{font-size:12px;font-weight:700;pointer-events:none}
-  .side-lbl{font-size:16px;font-weight:800;fill:var(--sec);pointer-events:none}
+  .side-lbl{font-size:16px;font-weight:800;fill:var(--sec);pointer-events:none;paint-order:stroke;stroke:var(--card-bg);stroke-width:3px;stroke-linejoin:round}
   .zone-chip{fill:color-mix(in srgb,var(--text) 4%,transparent);stroke:var(--divider);stroke-width:1}
   .zone-t{font-size:15px;font-weight:800;fill:var(--text);pointer-events:none}
   .zone-v{font-size:12.5px;pointer-events:none}
@@ -608,20 +615,20 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   // the other level, drawn faint. One roll-up keeps the classic single-strip look
   // (name centred, position + provenance to the right); several become one segment
   // per roll-up along the edge, ordered by the user's drag order.
-  _hStrip(vm, level, side, x, y, w, solid, labelSide, compact) {
+  _hStrip(vm, level, side, x, y, w, solid, labelSide, compact, shiftX) {
     const rlist = this._rollupsFor(vm, side, level);
     if (!rlist.length) return "";
-    if (rlist.length === 1) return this._hStripOne(vm, rlist[0], x, y, w, solid, labelSide, compact, true);
+    if (rlist.length === 1) return this._hStripOne(vm, rlist[0], x, y, w, solid, labelSide, compact, true, shiftX || null);
     const gap = 5;
     const segW = (w - gap * (rlist.length - 1)) / rlist.length;
     return rlist.map((r, i) => this._hStripOne(vm, r, x + i * (segW + gap), y, segW, solid, labelSide, compact, false)).join("");
   }
-  _hStripOne(vm, r, x, y, w, solid, labelSide, compact, single) {
+  _hStripOne(vm, r, x, y, w, solid, labelSide, compact, single, shiftX) {
     const c = r;
     if (!solid) {
       return (
         '<g aria-hidden="true"><rect class="strip-ghost" x="' + x + '" y="' + y + '" width="' + w + '" height="' + ST + '" rx="3"/>' +
-        (compact || w < 60 ? "" : '<text class="ghost-lbl" x="' + (x + w / 2) + '" y="' + (labelSide === "above" ? y - 4 : y + ST + 10) + '" text-anchor="middle">' + esc(c.name) + "（" + (c.pos === null ? "—" : c.pos + "%") + "）</text>") + "</g>"
+        (compact || w < 60 ? "" : '<text class="ghost-lbl" x="' + (shiftX != null ? shiftX : x + w / 2) + '" y="' + (labelSide === "above" ? y - 4 : y + ST + 10) + '" text-anchor="' + (shiftX != null ? "end" : "middle") + '">' + esc(c.name) + "（" + (c.pos === null ? "—" : c.pos + "%") + "）</text>") + "</g>"
       );
     }
     const posTxt = c.pos === null ? "—" : c.pos + "%";
@@ -636,10 +643,14 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       // v0.14.0: ONE combined label — name + position + provenance centred
       // above/below the strip (the N/S counterpart of the E/W edges, where the
       // three pieces sit stacked together). The right-end pos/meta texts are gone.
+      // v0.15.0: shiftX (N/S-wind avoidance) anchors the label's END 25px left
+      // of the arrow axis instead of centring it over the strip.
       const cy = labelSide === "above" ? y - 5 : y + ST + 12;
+      const lxl = shiftX != null ? shiftX : x + w / 2;
+      const lan = shiftX != null ? "end" : "middle";
       return (
         '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
-        '<text class="strip-lbl" x="' + (x + w / 2) + '" y="' + cy + '" text-anchor="middle">' + esc(c.name) + " " + posTxt + " " + this._provBadge(c.prov, 'font-weight="400"') + "</text></g>"
+        '<text class="strip-lbl" x="' + lxl + '" y="' + cy + '" text-anchor="' + lan + '">' + esc(c.name) + " " + posTxt + " " + this._provBadge(c.prov, 'font-weight="400"') + "</text></g>"
       );
     }
     const showTxt = w >= 44;
@@ -652,20 +663,20 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
 
   // Vertical (E/W) counterpart of _hStrip: N roll-ups become N segments stacked
   // along the edge, in order. One roll-up keeps the classic single-strip look.
-  _vStrip(vm, level, side, x, y, h, solid, labelSide, compact) {
+  _vStrip(vm, level, side, x, y, h, solid, labelSide, compact, shiftY) {
     const rlist = this._rollupsFor(vm, side, level);
     if (!rlist.length) return "";
-    if (rlist.length === 1) return this._vStripOne(vm, rlist[0], x, y, h, solid, labelSide, compact, true);
+    if (rlist.length === 1) return this._vStripOne(vm, rlist[0], x, y, h, solid, labelSide, compact, true, shiftY || null);
     const gap = 5;
     const segH = (h - gap * (rlist.length - 1)) / rlist.length;
     return rlist.map((r, i) => this._vStripOne(vm, r, x, y + i * (segH + gap), segH, solid, labelSide, compact, false)).join("");
   }
-  _vStripOne(vm, r, x, y, h, solid, labelSide, compact, single) {
+  _vStripOne(vm, r, x, y, h, solid, labelSide, compact, single, shiftY) {
     const c = r;
     if (!solid) {
       return (
         '<g aria-hidden="true"><rect class="strip-ghost" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + h + '" rx="3"/>' +
-        (compact || h < 40 ? "" : '<text class="ghost-lbl" x="' + (labelSide === "left" ? x - 5 : x + ST + 5) + '" y="' + (y + h / 2) + '" text-anchor="' + (labelSide === "left" ? "end" : "start") + '" dominant-baseline="middle">' + esc(c.name) + " " + (c.pos === null ? "—" : c.pos + "%") + "</text>") + "</g>"
+        (compact || h < 40 ? "" : '<text class="ghost-lbl" x="' + (labelSide === "left" ? x - 5 : x + ST + 5) + '" y="' + (y + h / 2 + (shiftY || 0)) + '" text-anchor="' + (labelSide === "left" ? "end" : "start") + '" dominant-baseline="middle">' + esc(c.name) + " " + (c.pos === null ? "—" : c.pos + "%") + "</text>") + "</g>"
       );
     }
     const posTxt = c.pos === null ? "—" : c.pos + "%";
@@ -681,13 +692,16 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     if (single) {
       // compact: name at strip top, omit pos/meta text (frees mid-height for the
       // wind arrow + speed capsule; exact position lives in the detail panel).
-      const lblY = compact ? y + 14 : y + h / 2 - 6;
+      // v0.15.0: E/W-wind avoidance lifts the stacked label (shiftY, wide only —
+      // compact keeps the name at the strip top where the arrow never goes).
+      const dy = compact || shiftY == null ? 0 : shiftY;
+      const lblY = compact ? y + 14 : y + h / 2 - 6 + dy;
       return (
         '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
         '<text class="strip-lbl" x="' + lx + '" y="' + lblY + '" text-anchor="' + anchor + '">' + esc(c.name) + "</text>" +
         (compact ? "" :
-          '<text class="strip-pos" x="' + lx + '" y="' + (y + h / 2 + 7) + '" text-anchor="' + anchor + '">' + posTxt + "</text>" +
-          '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19) + '" text-anchor="' + anchor + '">' + this._provBadge(c.prov) + "</text>") + "</g>"
+          '<text class="strip-pos" x="' + lx + '" y="' + (y + h / 2 + 7 + dy) + '" text-anchor="' + anchor + '">' + posTxt + "</text>" +
+          '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19 + dy) + '" text-anchor="' + anchor + '">' + this._provBadge(c.prov) + "</text>") + "</g>"
       );
     }
     const showTxt = h >= 40;
@@ -815,18 +829,20 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     p.push('<g><circle cx="66" cy="66" r="24" fill="none" stroke="var(--divider)" stroke-width="1.5"/><path d="M66 48 L60 66 L66 62 L72 66 Z" fill="var(--red)"' + (phi ? ' transform="rotate(' + phi + ' 66 66)"' : '') + '/><text class="compass-t" x="' + (66 + 30 * sinP).toFixed(1) + '" y="' + (66 - 30 * cosP).toFixed(1) + '" text-anchor="middle" dominant-baseline="central">北</text></g>');
     // Each screen edge draws the side north_dir assigns to it (edge geometry fixed).
     // OUTER = 上捲揚 (eaves), INNER = 下捲揚 (side wall).
-    p.push(this._hStrip(vm, "up", topS, 190, 82, 380, upSolid, "above"));
+    // Wind-arrow text avoidance (v0.15.0): when the drawn arrow is a cardinal
+    // arrow, the OUTER strip's label on that edge steps aside — N/S wind anchors
+    // the label's END 25px left of the arrow axis (355 = 380−25); E/W wind lifts
+    // the stacked label 56px clear of the horizontal arrow. Oblique winds shift
+    // nothing (their arrows land on corners; side labels draw above the arrow).
+    const effW = windEffKey(vm.wind.dir, phi);
+    p.push(this._hStrip(vm, "up", topS, 190, 82, 380, upSolid, "above", false, effW === "北" ? 355 : null));
     p.push(this._hStrip(vm, "down", topS, 190, 106, 380, downSolid, "below"));
-    p.push(this._sideLbl(vm, level, topS, 176, 99, "end"));
-    p.push(this._hStrip(vm, "up", botS, 190, 436, 380, upSolid, "below"));
+    p.push(this._hStrip(vm, "up", botS, 190, 436, 380, upSolid, "below", false, effW === "南" ? 355 : null));
     p.push(this._hStrip(vm, "down", botS, 190, 412, 380, downSolid, "above"));
-    p.push(this._sideLbl(vm, level, botS, 176, 429, "end"));
-    p.push(this._vStrip(vm, "up", leftS, 132, 140, 250, upSolid, "left"));
+    p.push(this._vStrip(vm, "up", leftS, 132, 140, 250, upSolid, "left", false, effW === "西" ? -56 : null));
     p.push(this._vStrip(vm, "down", leftS, 156, 140, 250, downSolid, "right"));
-    p.push(this._sideLbl(vm, level, leftS, 134, 122, "middle"));
-    p.push(this._vStrip(vm, "up", rightS, 620, 140, 250, upSolid, "right"));
+    p.push(this._vStrip(vm, "up", rightS, 620, 140, 250, upSolid, "right", false, effW === "東" ? -56 : null));
     p.push(this._vStrip(vm, "down", rightS, 596, 140, 250, downSolid, "left"));
-    p.push(this._sideLbl(vm, level, rightS, 626, 122, "middle"));
     // zone chips (approved slots for ≤3; grid beyond — center title hidden then)
     const zAnchors = wideZoneAnchors(vm.zones.length);
     vm.zones.forEach((z, i) => {
@@ -867,6 +883,13 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     p.push('<g><rect x="' + (lx - 19).toFixed(1) + '" y="' + (ly - 14).toFixed(1) + '" width="38" height="28" rx="8" fill="' + windCol + '"/>' +
       '<text x="' + lx.toFixed(1) + '" y="' + (ly - 1).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:13px;font-weight:800">' + numTxt + '</text>' +
       '<text x="' + lx.toFixed(1) + '" y="' + (ly + 10.5).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:8.5px;font-weight:700;opacity:0.9">m/s</text></g>');
+    // Side labels draw AFTER the wind arrow and carry a card-bg halo (.side-lbl),
+    // so an oblique wind's arrow — which lands on a corner where the labels sit —
+    // passes behind the text instead of covering it.
+    p.push(this._sideLbl(vm, level, topS, 176, 99, "end"));
+    p.push(this._sideLbl(vm, level, botS, 176, 429, "end"));
+    p.push(this._sideLbl(vm, level, leftS, 134, 122, "middle"));
+    p.push(this._sideLbl(vm, level, rightS, 626, 122, "middle"));
     // rain overlay
     if (raining) {
       const drops = [];
@@ -905,19 +928,20 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // strips — each edge draws the side north_dir assigns to it (geometry fixed;
     // ghost labels omitted to free interior space)
     const sx = G.x + 30, swd = G.w - 60;
-    p.push(this._hStrip(vm, "up", topS, sx, G.y - 18, swd, upSolid, "above", true));
+    // Wind-arrow text avoidance (v0.15.0), compact edition: N/S wind anchors the
+    // outer strip's label END 25px left of the arrow axis (241 = 266−25). E/W
+    // needs no shift — compact keeps the name at the strip top and the arrow
+    // runs at mid-height, so they never meet.
+    const effC = windEffKey(vm.wind.dir, phi);
+    p.push(this._hStrip(vm, "up", topS, sx, G.y - 18, swd, upSolid, "above", true, effC === "北" ? 241 : null));
     p.push(this._hStrip(vm, "down", topS, sx, G.y + 6, swd, downSolid, "below", true));
-    p.push(this._sideLbl(vm, level, topS, G.x + 20, G.y - 2, "end"));
-    p.push(this._hStrip(vm, "up", botS, sx, G.y + G.h + 8, swd, upSolid, "below", true));
+    p.push(this._hStrip(vm, "up", botS, sx, G.y + G.h + 8, swd, upSolid, "below", true, effC === "南" ? 241 : null));
     p.push(this._hStrip(vm, "down", botS, sx, G.y + G.h - 16, swd, downSolid, "above", true));
-    p.push(this._sideLbl(vm, level, botS, G.x + 20, G.y + G.h + 6, "end"));
     const vy = G.y + 34, vht = G.h - 68;
     p.push(this._vStrip(vm, "up", leftS, G.x - 18, vy, vht, upSolid, "left", true));
     p.push(this._vStrip(vm, "down", leftS, G.x + 6, vy, vht, downSolid, "right", true));
-    p.push(this._sideLbl(vm, level, leftS, G.x - 14, G.y + 18, "middle"));
     p.push(this._vStrip(vm, "up", rightS, G.x + G.w + 8, vy, vht, upSolid, "right", true));
     p.push(this._vStrip(vm, "down", rightS, G.x + G.w - 16, vy, vht, downSolid, "left", true));
-    p.push(this._sideLbl(vm, level, rightS, G.x + G.w + 14, G.y + 18, "middle"));
     // zone chips (approved slots for ≤3; grid beyond — center title hidden then)
     const zAnchors = compactZoneAnchors(vm.zones.length, G);
     vm.zones.forEach((z, i) => {
@@ -963,6 +987,12 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     p.push('<g><rect x="' + (lx - 19).toFixed(1) + '" y="' + (ly - 14).toFixed(1) + '" width="38" height="28" rx="8" fill="' + windCol + '"/>' +
       '<text x="' + lx.toFixed(1) + '" y="' + (ly - 1).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:13px;font-weight:800">' + numTxt + '</text>' +
       '<text x="' + lx.toFixed(1) + '" y="' + (ly + 10.5).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:8.5px;font-weight:700;opacity:0.9">m/s</text></g>');
+    // Side labels draw AFTER the wind arrow (card-bg halo) so oblique winds —
+    // whose arrows land on the corners — never cover them.
+    p.push(this._sideLbl(vm, level, topS, G.x + 20, G.y - 2, "end"));
+    p.push(this._sideLbl(vm, level, botS, G.x + 20, G.y + G.h + 6, "end"));
+    p.push(this._sideLbl(vm, level, leftS, G.x - 14, G.y + 18, "middle"));
+    p.push(this._sideLbl(vm, level, rightS, G.x + G.w + 14, G.y + 18, "middle"));
     // rain overlay
     if (raining) {
       const drops = [];

@@ -222,6 +222,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._vm = null;
     this._editMode = false; // layout drag mode — only reachable in the card editor
     this._locked = false; // freeze chip positions
+    this._feedOpen = false; // recent-action drawer open/closed — persisted across re-renders
+    this._rulesOpen = false; // rules drawer open/closed
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${STYLES}</style><div class="causal-card" part="card"></div>`;
     this._cardEl = root.querySelector(".causal-card");
@@ -328,6 +330,13 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
 
   _render() {
     if (!this._cardEl) return;
+    // Preserve transient drawer open/closed state before innerHTML is rebuilt.
+    // The <details> toggle event is async and can be lost between frequent hass
+    // re-renders, so read the live DOM state here instead of relying on it.
+    const prevFeed = this._cardEl.querySelector('[data-drawer="feed"]');
+    const prevRules = this._cardEl.querySelector('[data-drawer="rules"]');
+    if (prevFeed) this._feedOpen = prevFeed.open;
+    if (prevRules) this._rulesOpen = prevRules.open;
     const vm = resolveRollup(this._hass, this._config);
     this._vm = vm;
     const level = this._config.level;
@@ -778,12 +787,12 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     );
     const body = rows.length ? rows.join("") : '<div class="feed-row"><span class="f-t">—</span><span><span class="f-a">無最近觸發記錄</span><span class="f-n">feed 為 best-effort（僅最近觸發時間）· 待迭代</span></span></div>';
     return (
-      '<details class="drawer"><summary><span>最近動作</span><span class="d-sub">觸發時間＝事實；關聯＝推定</span><span class="chev" aria-hidden="true"></span></summary><div class="feed">' + body + "</div></details>"
+      '<details class="drawer" data-drawer="feed"' + (this._feedOpen ? " open" : "") + '><summary><span>最近動作</span><span class="d-sub">觸發時間＝事實；關聯＝推定</span><span class="chev" aria-hidden="true"></span></summary><div class="feed">' + body + "</div></details>"
     );
   }
 
   _rules(level) {
-    return "<details><summary>規則</summary><div class=\"more\">" + RULES_TEXT[level] + "</div></details>";
+    return "<details data-drawer=\"rules\"" + (this._rulesOpen ? " open" : "") + '><summary>規則</summary><div class="more">' + RULES_TEXT[level] + "</div></details>";
   }
 
   _honesty() {

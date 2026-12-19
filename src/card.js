@@ -590,10 +590,11 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return level === "both" ? one("up") + one("down") : one(level);
   }
 
-  _provBadge(p) {
-    if (p === "inferred") return '<tspan fill="var(--primary)">推定</tspan>';
-    if (p === "fact") return '<tspan fill="var(--amber)">事實</tspan>';
-    return '<tspan fill="var(--sec)">無法推定</tspan>';
+  _provBadge(p, extra) {
+    const a = extra ? " " + extra : "";
+    if (p === "inferred") return '<tspan fill="var(--primary)"' + a + ">推定</tspan>";
+    if (p === "fact") return '<tspan fill="var(--amber)"' + a + ">事實</tspan>";
+    return '<tspan fill="var(--sec)"' + a + ">無法推定</tspan>";
   }
 
   // Roll-ups assigned to one side+level, in the user's order. Drives the
@@ -632,12 +633,13 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       (fillW > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + fillW.toFixed(1) + '" height="' + ST + '" rx="3" style="fill:var(--strip-open)"/>' : "") +
       '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (w + 4) + '" height="' + (ST + 4) + '" rx="4"/>';
     if (single) {
+      // v0.14.0: ONE combined label — name + position + provenance centred
+      // above/below the strip (the N/S counterpart of the E/W edges, where the
+      // three pieces sit stacked together). The right-end pos/meta texts are gone.
       const cy = labelSide === "above" ? y - 5 : y + ST + 12;
       return (
         '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
-        '<text class="strip-lbl" x="' + (x + w / 2) + '" y="' + cy + '" text-anchor="middle">' + esc(c.name) + "</text>" +
-        '<text class="strip-pos" x="' + (x + w + 8) + '" y="' + (y + ST - 1) + '">' + posTxt + "</text>" +
-        '<text class="strip-meta" x="' + (x + w + 8) + '" y="' + (y + ST + 10) + '">' + this._provBadge(c.prov) + "</text></g>"
+        '<text class="strip-lbl" x="' + (x + w / 2) + '" y="' + cy + '" text-anchor="middle">' + esc(c.name) + " " + posTxt + " " + this._provBadge(c.prov, 'font-weight="400"') + "</text></g>"
       );
     }
     const showTxt = w >= 44;

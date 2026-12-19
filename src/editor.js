@@ -68,8 +68,26 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
   }
 
   setConfig(config) {
-    this._config = config && typeof config === "object" ? config : {};
+    const next = config && typeof config === "object" ? config : {};
+    // HA syncs this editor with the config we just fired via config-changed.
+    // Rebuilding the form on that echo would tear down the field the user is
+    // typing in (focus is lost after a single character), so skip the re-render
+    // when the config hasn't actually changed.
+    if (this._ed && this._cfgEq(next, this._config)) {
+      this._config = next;
+      return;
+    }
+    this._config = next;
     this._render();
+  }
+
+  _cfgEq(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object") return a === b;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    const ka = Object.keys(a), kb = Object.keys(b);
+    if (ka.length !== kb.length) return false;
+    return ka.every((k) => this._cfgEq(a[k], b[k]));
   }
   set hass(hass) {
     const first = !this._hass;
@@ -146,7 +164,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     tf.type = "text";
     tf.value = value || "";
     tf.placeholder = "留白＝預設";
-    tf.style.cssText = "width:100%;padding:6px;border-radius:8px;border:1px solid var(--divider-color,#ccc);background:var(--card-background-color,#fff);color:var(--primary-text-color,#15262e)";
+    tf.style.cssText = "width:100%;box-sizing:border-box;padding:6px;border-radius:8px;border:1px solid var(--divider-color,#ccc);background:var(--card-background-color,#fff);color:var(--primary-text-color,#15262e)";
     tf.addEventListener("input", (e) => onInput(e.target.value));
     wrap.appendChild(lab);
     wrap.appendChild(tf);
@@ -160,7 +178,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     lab.textContent = label;
     // Native select for simplicity/reliability inside the editor.
     const native = document.createElement("select");
-    native.style.cssText = "width:100%;padding:6px;border-radius:8px;border:1px solid var(--divider-color,#ccc);background:var(--card-background-color,#fff);color:var(--primary-text-color,#15262e)";
+    native.style.cssText = "width:100%;box-sizing:border-box;padding:6px;border-radius:8px;border:1px solid var(--divider-color,#ccc);background:var(--card-background-color,#fff);color:var(--primary-text-color,#15262e)";
     for (const opt of options) {
       const o = document.createElement("option");
       o.value = opt.value;

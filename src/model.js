@@ -90,6 +90,17 @@ function num(v, fallback = null) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+// Default header/interior texts per level — used when a text field was never
+// set (undefined). An explicitly cleared field ("") means "hide" (see card.js).
+export function textDefaults(level) {
+  const down = level === "down";
+  return {
+    title: down ? "下捲揚因果卡" : "上捲揚因果卡",
+    gh_title: "溫室（俯視示意）",
+    gh_legend: (down ? "實條＝下捲揚（側牆）" : "實條＝上捲揚（屋簷）") + " · 淡軌＝另一層參考",
+  };
+}
+
 // Default entity map — the deployed 靜安溫室 entities (researched 2026-12-18).
 // Every key is overridable in the card editor; defaults match the live instance.
 export const DEFAULT_CONFIG = Object.freeze({
@@ -253,9 +264,9 @@ export function normalizeConfig(raw) {
   const zones = resolveZones(c);
   return {
     type: DEFAULT_CONFIG.type,
-    title: str(c.title, ""),
-    gh_title: str(c.gh_title, ""),
-    gh_legend: str(c.gh_legend, ""),
+    title: typeof c.title === "string" ? c.title.trim() : undefined,
+    gh_title: typeof c.gh_title === "string" ? c.gh_title.trim() : undefined,
+    gh_legend: typeof c.gh_legend === "string" ? c.gh_legend.trim() : undefined,
     theme: ["auto", "light", "dark"].includes(c.theme) ? c.theme : "auto",
     level: c.level === "down" ? "down" : "up",
     north_dir: ["up", "right", "down", "left"].includes(c.north_dir) ? c.north_dir : "up",

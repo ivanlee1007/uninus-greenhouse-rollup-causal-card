@@ -4,7 +4,7 @@
 // (dispatches `config-changed`); nothing here writes to Home Assistant. Uses the
 // native ha-entity-picker / ha-textfield frontend elements.
 
-import { THEME_OPTIONS, SIDES, DEFAULT_CONFIG, EDIT_STATE, resolveRollups } from "./model.js";
+import { THEME_OPTIONS, SIDES, DEFAULT_CONFIG, EDIT_STATE, resolveRollups, textDefaults } from "./model.js";
 
 const esc = (s) =>
   String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -152,7 +152,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     return wrap;
   }
 
-  _text(label, value, onInput) {
+  _text(label, value, onInput, placeholder = "留白＝預設") {
     const wrap = document.createElement("div");
     wrap.className = "row";
     const lab = document.createElement("label");
@@ -163,7 +163,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     const tf = document.createElement("input");
     tf.type = "text";
     tf.value = value || "";
-    tf.placeholder = "留白＝預設";
+    tf.placeholder = placeholder;
     tf.style.cssText = "width:100%;box-sizing:border-box;padding:6px;border-radius:8px;border:1px solid var(--divider-color,#ccc);background:var(--card-background-color,#fff);color:var(--primary-text-color,#15262e)";
     tf.addEventListener("input", (e) => onInput(e.target.value));
     wrap.appendChild(lab);
@@ -275,7 +275,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     basic.appendChild(this._select("實例層級", c.level || "up", [
       { value: "up", label: "上捲揚卡" },
       { value: "down", label: "下捲揚卡" },
-    ], (v) => this._fire({ level: v })));
+    ], (v) => { this._fire({ level: v }); this._render(); }));
     basic.appendChild(this._select("指北方向", c.north_dir || "up", [
       { value: "up", label: "上為北" },
       { value: "right", label: "右為北" },
@@ -285,9 +285,10 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     basic.appendChild(this._select("主題", c.theme || "auto", THEME_OPTIONS, (v) => this._fire({ theme: v })));
     basic.appendChild(this._colorRow("全開啟顏色（填充）", c.open_color, "#a5d6a7", (v) => this._fire({ open_color: v })));
     basic.appendChild(this._colorRow("全關閉顏色（底軌）", c.close_color, "#37474f", (v) => this._fire({ close_color: v })));
-    basic.appendChild(this._text("卡片標題（留白＝預設）", c.title || "", (v) => this._fire({ title: v })));
-    basic.appendChild(this._text("溫室標題（留白＝預設）", c.gh_title || "", (v) => this._fire({ gh_title: v })));
-    basic.appendChild(this._text("溫室圖例（留白＝預設）", c.gh_legend || "", (v) => this._fire({ gh_legend: v })));
+    const td = textDefaults(c.level);
+    basic.appendChild(this._text("卡片標題（留白＝不顯示）", c.title == null ? td.title : c.title, (v) => this._fire({ title: v }), "留白＝不顯示"));
+    basic.appendChild(this._text("溫室標題（留白＝不顯示）", c.gh_title == null ? td.gh_title : c.gh_title, (v) => this._fire({ gh_title: v }), "留白＝不顯示"));
+    basic.appendChild(this._text("溫室圖例（留白＝不顯示）", c.gh_legend == null ? td.gh_legend : c.gh_legend, (v) => this._fire({ gh_legend: v }), "留白＝不顯示"));
     return basic;
   }
 

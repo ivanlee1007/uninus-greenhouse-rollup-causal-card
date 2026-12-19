@@ -224,6 +224,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._locked = false; // freeze chip positions
     this._feedOpen = false; // recent-action drawer open/closed — persisted across re-renders
     this._rulesOpen = false; // rules drawer open/closed
+    this._dragging = false; // a chip drag is in progress — suppresses hass re-renders
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${STYLES}</style><div class="causal-card" part="card"></div>`;
     this._cardEl = root.querySelector(".causal-card");
@@ -237,7 +238,9 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    this._render();
+    // Do not rebuild innerHTML mid-drag: that would destroy the chip being
+    // dragged (and its pointer listeners), making the drag snap back / "jump".
+    if (!this._dragging) this._render();
   }
 
   getCardSize() {
@@ -394,6 +397,12 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const idx = +g.dataset.zone;
     if (!svg || !isFinite(idx)) return;
     e.preventDefault();
+    this._dragging = true; // suppress hass-driven re-renders for the drag duration
+    // Keep pointer events flowing to this chip even if the pointer leaves it or
+    // the window (capture is safe here: _dragging prevents the chip from being
+    // re-rendered/destroyed mid-drag). Events still bubble to the document
+    // listeners below.
+    try { g.setPointerCapture(e.pointerId); } catch (_) {}
     const toSvg = (cx, cy) => {
       const pt = svg.createSVGPoint();
       pt.x = cx; pt.y = cy;
@@ -406,16 +415,18 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const oy = rect ? +rect.getAttribute("y") : 0;
     const cw = rect ? +rect.getAttribute("width") : 140;
     const start = toSvg(e.clientX, e.clientY);
-    try { g.setPointerCapture(e.pointerId); } catch (_) {}
+    // Listeners on document (not the chip): robust even if the pointer leaves the
+    // chip, and guaranteed to fire so _dragging is always cleared on release.
     const move = (ev) => {
       const p = toSvg(ev.clientX, ev.clientY);
       g.setAttribute("transform", "translate(" + (p.x - start.x) + "," + (p.y - start.y) + ")");
     };
     const up = (ev) => {
-      g.removeEventListener("pointermove", move);
-      g.removeEventListener("pointerup", up);
-      g.removeEventListener("pointercancel", up);
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointercancel", up);
       try { g.releasePointerCapture(ev.pointerId); } catch (_) {}
+      this._dragging = false;
       const p = toSvg(ev.clientX, ev.clientY);
       const nx = ox + (p.x - start.x), ny = oy + (p.y - start.y);
       const GHr = this._planGreenhouse(svg);
@@ -426,9 +437,9 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       const zones = this._config.zones.map((z, i) => (i === idx ? { ...z, px: cpx, py: cpy } : z));
       this._commitZones(zones);
     };
-    g.addEventListener("pointermove", move);
-    g.addEventListener("pointerup", up);
-    g.addEventListener("pointercancel", up);
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", up);
   }
 
   _planGreenhouse(svg) {

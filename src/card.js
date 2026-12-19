@@ -119,7 +119,7 @@ function compactZoneAnchors(count, G) {
   return out;
 }
 
-// ---- Compact (narrow-card) plan geometry; viewBox 0 0 530 540 ----
+// ---- Compact (narrow-card) plan geometry; viewBox 0 0 530 458 ----
 // Greenhouse MAXIMIZED (fills the narrow viewBox); compass sits TOP-LEFT (same
 // corner as the wide layout) and the outdoor station is a freely draggable chip,
 // so neither constrains the greenhouse width.
@@ -973,11 +973,17 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         '<path d="M' + cmpx + " " + (cmpy - 11) + " L" + (cmpx - 5) + " " + (cmpy + 3) + " L" + cmpx + " " + cmpy + " L" + (cmpx + 5) + " " + (cmpy + 3) + ' Z" fill="var(--red)"' + (phi ? ' transform="rotate(' + phi + " " + cmpx + " " + cmpy + ')"' : '') + '/>' +
         '<text class="compass-t" x="' + (cmpx + 24 * sinP).toFixed(1) + '" y="' + (cmpy - 24 * cosP).toFixed(1) + '" text-anchor="middle" dominant-baseline="central">北</text></g>'
     );
-    let outX = 382, outY = 462;
+    // Outdoor chip default: TOP area. The compact viewBox shrank 540→458 (the
+    // dead bottom space only held the old bottom-left compass and the south
+    // arrow's tail), so the old bottom-right default (382,462) would fall
+    // outside it. (330,16) keeps the 120×36 chip clear of the compass (x≤90),
+    // the N-arrow capsule (x≤285) and the NE-arrow capsule/shaft (x≥476) for
+    // every wind dir; freely draggable from here.
+    let outX = 330, outY = 16;
     if (this._config.out_px != null && this._config.out_py != null) {
-      const clx = Math.max(0, (530 - OUT_W) / 530), cly = Math.max(0, (540 - OUT_H) / 540);
+      const clx = Math.max(0, (530 - OUT_W) / 530), cly = Math.max(0, (458 - OUT_H) / 458);
       outX = Math.max(0, Math.min(clx, this._config.out_px)) * 530;
-      outY = Math.max(0, Math.min(cly, this._config.out_py)) * 540;
+      outY = Math.max(0, Math.min(cly, this._config.out_py)) * 458;
     }
     p.push(this._outChip(vm, raining, outX, outY));
     // wind arrow (windward side, pointing inward), thickness ∝ wind speed
@@ -986,7 +992,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const sw = Math.min(2 + windMs * 0.42, 9) * 2;
     const arrowsC = windArrowsC(G);
     const A = pickWindArrow(arrowsC, vm.wind.dir, phi);
-    const [Hx, Hy, Tx, Ty] = lengthenArrow(A.h, A.t, G, 530, 540);
+    const [Hx, Hy, Tx, Ty] = lengthenArrow(A.h, A.t, G, 530, 458);
     const wdx = Hx - Tx, wdy = Hy - Ty, wlen = Math.hypot(wdx, wdy) || 1;
     const wux = wdx / wlen, wuy = wdy / wlen, wpx = -wuy, wpy = wux;
     const headLen = sw * 1.7, headHalf = sw * 1.05;
@@ -1020,7 +1026,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       }
       p.push('<g class="rain-overlay" aria-hidden="true">' + drops.join("") + "</g>");
     }
-    return '<svg class="plan" viewBox="0 0 530 540" role="img" aria-label="溫室俯視圖與' + (level === "up" ? "上" : level === "down" ? "下" : "上下") + '捲揚狀態">' + p.join("") + "</svg>";
+    return '<svg class="plan" viewBox="0 0 530 458" role="img" aria-label="溫室俯視圖與' + (level === "up" ? "上" : level === "down" ? "下" : "上下") + '捲揚狀態">' + p.join("") + "</svg>";
   }
 
   _windCol(vm, level) {

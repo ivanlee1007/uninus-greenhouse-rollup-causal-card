@@ -97,6 +97,9 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     // but this editor element persists, so this fires only on a real close.)
     EDIT_STATE.mode = false;
     EDIT_STATE.locked = false;
+    EDIT_STATE.feedOpen = false;
+    EDIT_STATE.rulesOpen = false;
+    EDIT_STATE.selSide = null;
     if (this._onLayout) {
       document.removeEventListener("uninus-rollup-layout", this._onLayout);
       this._onLayout = null;

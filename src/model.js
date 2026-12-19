@@ -19,13 +19,14 @@
 
 export const SIDES = Object.freeze(["北", "東", "南", "西"]);
 
-// Shared card-EDITOR UI state (edit-layout mode + position lock). hui-dialog-edit-card
-// RE-CREATES the preview card (a fresh instance) on every config-changed, so instance
-// fields would reset mid-edit and kick the user out of "編輯佈局" after each drag.
-// Keeping the mode/lock at module scope lets a re-created card resume the same mode.
-// The editor resets this when the dialog closes (its disconnectedCallback). This is
-// deliberately NOT part of the saved card config — it is transient session state.
-export const EDIT_STATE = { mode: false, locked: false };
+// Shared card-EDITOR UI state. hui-dialog-edit-card RE-CREATES the preview card (a
+// fresh instance) on every config-changed, so instance fields would reset mid-edit:
+// kicking the user out of "編輯佈局" after each drag, snapping open drawers shut, and
+// clearing the selected side. Keeping these at module scope lets a re-created card
+// resume the same state. The editor resets this when the dialog closes (its
+// disconnectedCallback). Deliberately NOT part of the saved card config — it is
+// transient session state, and dashboard cards never read or write it.
+export const EDIT_STATE = { mode: false, locked: false, feedOpen: false, rulesOpen: false, selSide: null };
 
 // Opening guard per side (which wind directions put a side "into the wind").
 export const TRIOS = Object.freeze({

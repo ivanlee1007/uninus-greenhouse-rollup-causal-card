@@ -224,6 +224,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._feedOpen = false; // recent-action drawer open/closed — persisted across re-renders
     this._rulesOpen = false; // rules drawer open/closed
     this._dragging = false; // a chip drag is in progress — suppresses hass re-renders
+    this._restored = false; // whether this editor instance has resumed EDIT_STATE view state
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${STYLES}</style><div class="causal-card" part="card"></div>`;
     this._cardEl = root.querySelector(".causal-card");
@@ -231,7 +232,9 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
 
   setConfig(config) {
     this._config = normalizeConfig(config);
-    this._selSide = null;
+    // _selSide is deliberately NOT reset here: the selected side is view state,
+    // preserved across config changes and resumed from EDIT_STATE on editor
+    // preview re-creation (see _render). Resetting it would clear the selection.
     this._render();
   }
 
@@ -332,13 +335,33 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
 
   _render() {
     if (!this._cardEl) return;
-    // Preserve transient drawer open/closed state before innerHTML is rebuilt.
-    // The <details> toggle event is async and can be lost between frequent hass
-    // re-renders, so read the live DOM state here instead of relying on it.
-    const prevFeed = this._cardEl.querySelector('[data-drawer="feed"]');
-    const prevRules = this._cardEl.querySelector('[data-drawer="rules"]');
-    if (prevFeed) this._feedOpen = prevFeed.open;
-    if (prevRules) this._rulesOpen = prevRules.open;
+    const inEditor = this._inCardEditor();
+    if (inEditor && !this._restored) {
+      // First render of this editor-preview instance: hui-dialog-edit-card rebuilds
+      // the card on every config-changed, wiping instance fields. Resume the
+      // transient view state (drawers, selected side) from the shared EDIT_STATE.
+      // Skip the DOM capture this once — the fresh DOM is empty/closed and would
+      // clobber the resumed state.
+      this._feedOpen = EDIT_STATE.feedOpen;
+      this._rulesOpen = EDIT_STATE.rulesOpen;
+      this._selSide = EDIT_STATE.selSide;
+      this._restored = true;
+    } else {
+      // Preserve transient drawer open/closed state before innerHTML is rebuilt.
+      // The <details> toggle event is async and can be lost between frequent hass
+      // re-renders, so read the live DOM state here instead of relying on it.
+      const prevFeed = this._cardEl.querySelector('[data-drawer="feed"]');
+      const prevRules = this._cardEl.querySelector('[data-drawer="rules"]');
+      if (prevFeed) this._feedOpen = prevFeed.open;
+      if (prevRules) this._rulesOpen = prevRules.open;
+    }
+    // Write editor-scoped view state back to EDIT_STATE so a re-created preview
+    // card can resume it (above). Dashboard cards (inEditor false) never touch it.
+    if (inEditor) {
+      EDIT_STATE.feedOpen = this._feedOpen;
+      EDIT_STATE.rulesOpen = this._rulesOpen;
+      EDIT_STATE.selSide = this._selSide;
+    }
     const vm = resolveRollup(this._hass, this._config);
     this._vm = vm;
     const level = this._config.level;
@@ -376,6 +399,18 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         this._render();
       });
     });
+    // Eagerly mirror drawer state into EDIT_STATE (editor only) so a preview
+    // re-creation on config-changed can resume it even if no hass re-render
+    // happened in between (e.g. drawer opened, then a chip dragged right away).
+    // The toggle event is async but runs before any later user action.
+    if (this._inCardEditor()) {
+      this._cardEl.querySelectorAll("[data-drawer]").forEach((d) => {
+        d.addEventListener("toggle", () => {
+          if (d.dataset.drawer === "feed") EDIT_STATE.feedOpen = d.open;
+          else if (d.dataset.drawer === "rules") EDIT_STATE.rulesOpen = d.open;
+        });
+      });
+    }
     // sensor-station chip drag (editor + edit-mode + unlocked only)
     if (this._editMode && this._inCardEditor() && !this._locked) this._wireDrag();
   }

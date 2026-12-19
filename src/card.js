@@ -150,6 +150,7 @@ const STYLES = `
     --card-bg:#ffffff;--text:#15262e;--sec:#51636c;
     --divider:rgba(20,40,50,.1);--primary:#0a6ed1;--sub-bg:#eef1f3;
     --track:#d7dee3;--gh-bg:#f4f7f8;--wall:#b9c6cd;
+    --strip-open:#a5d6a7;--strip-close:#37474f;
     container-type:inline-size;position:relative;display:block;width:100%;box-sizing:border-box;
     padding:15px 17px 11px;border-radius:16px;background:var(--card-bg);color:var(--text);
     border:1px solid var(--divider);box-shadow:0 2px 6px rgba(20,40,50,.12);
@@ -160,6 +161,7 @@ const STYLES = `
     --card-bg:oklch(20% 0.025 255);--text:oklch(96% 0.01 255);--sec:oklch(80% 0.025 255);
     --divider:oklch(31% 0.03 255);--primary:oklch(76% 0.135 235);--sub-bg:oklch(24% 0.025 255);
     --track:oklch(33% 0.025 255);--gh-bg:oklch(22.5% 0.025 255);--wall:oklch(42% 0.03 255);
+    --strip-open:#a5d6a7;--strip-close:#546e7a;
     box-shadow:0 8px 28px rgba(0,0,0,.5)}
 
   .hdr{display:flex;align-items:center;gap:9px;margin-bottom:9px}
@@ -188,7 +190,7 @@ const STYLES = `
   .plan-compact{display:none}
   @container (max-width:559px){.plan-wide{display:none}.plan-compact{display:block}}
   .gh{fill:var(--gh-bg);stroke:var(--wall);stroke-width:2.5}
-  .strip-track{fill:var(--track)}
+  .strip-track{fill:var(--strip-close)}
   .strip-ghost{fill:color-mix(in srgb,var(--text) 5%,transparent)}
   .strip-fill{transition:width .5s cubic-bezier(.2,.8,.2,1),height .5s cubic-bezier(.2,.8,.2,1)}
   .strip-hit{fill:transparent;cursor:pointer}
@@ -418,6 +420,15 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       this._detail(vm, level) +
       this._feed(vm, level) +
       (this._config.show_rules ? this._rules(level) : "");
+    // User-customizable strip colors: open = fill, close = track. Empty/invalid →
+    // fall back to the theme defaults defined as --strip-open/--strip-close above.
+    const hexOk = /^#[0-9a-fA-F]{3,8}$/;
+    const oc = String(this._config.open_color ?? "").trim();
+    const cc = String(this._config.close_color ?? "").trim();
+    if (hexOk.test(oc)) this._cardEl.style.setProperty("--strip-open", oc);
+    else this._cardEl.style.removeProperty("--strip-open");
+    if (hexOk.test(cc)) this._cardEl.style.setProperty("--strip-close", cc);
+    else this._cardEl.style.removeProperty("--strip-close");
     this._wire();
   }
 
@@ -542,11 +553,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return '<div class="verdict ' + cls + '"><span>' + ico + " " + esc(v.head) + '</span><span class="v-sub">' + esc(v.sub) + "</span></div>";
   }
 
-  _stripColor(c) {
-    if (c.state === "open") return "var(--green)";
-    if (c.state === "opening" || c.state === "closing") return "var(--amber)";
-    return "var(--track)";
-  }
   _provBadge(p) {
     if (p === "inferred") return '<tspan fill="var(--primary)">推定</tspan>';
     if (p === "fact") return '<tspan fill="var(--amber)">事實</tspan>';
@@ -586,7 +592,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const track =
       '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 3) + '" y="' + (y - 4) + '" width="' + (w + 6) + '" height="' + (ST + 8) + '" rx="4"><title>' + esc(aria) + "</title></rect>" +
       '<rect class="strip-track" x="' + x + '" y="' + y + '" width="' + w + '" height="' + ST + '" rx="3"/>' +
-      (fillW > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + fillW.toFixed(1) + '" height="' + ST + '" rx="3" fill="' + this._stripColor(c) + '"/>' : "") +
+      (fillW > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + fillW.toFixed(1) + '" height="' + ST + '" rx="3" style="fill:var(--strip-open)"/>' : "") +
       '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (w + 4) + '" height="' + (ST + 4) + '" rx="4"/>';
     if (single) {
       const cy = labelSide === "above" ? y - 5 : y + ST + 12;
@@ -631,7 +637,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const track =
       '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 4) + '" y="' + (y - 3) + '" width="' + (ST + 8) + '" height="' + (h + 6) + '" rx="4"><title>' + esc(aria) + "</title></rect>" +
       '<rect class="strip-track" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + h + '" rx="3"/>' +
-      (fillH > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + fillH.toFixed(1) + '" rx="3" fill="' + this._stripColor(c) + '"/>' : "") +
+      (fillH > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + fillH.toFixed(1) + '" rx="3" style="fill:var(--strip-open)"/>' : "") +
       '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (ST + 4) + '" height="' + (h + 4) + '" rx="4"/>';
     if (single) {
       // compact: name at strip top, omit pos/meta text (frees mid-height for the

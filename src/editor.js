@@ -168,6 +168,34 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     return wrap;
   }
 
+  // Color picker row: native <input type="color"> + a reset-to-theme-default button.
+  // current empty/invalid → show defaultHex in the picker (it needs a value), but the
+  // config stays "" so the card keeps its theme-adaptive default until changed.
+  _colorRow(label, current, defaultHex, onPick) {
+    const wrap = document.createElement("div");
+    wrap.className = "row";
+    const lab = document.createElement("label");
+    lab.textContent = label;
+    const box = document.createElement("div");
+    box.style.cssText = "display:flex;gap:6px;align-items:center";
+    const inp = document.createElement("input");
+    inp.type = "color";
+    inp.value = /^#[0-9a-fA-F]{6}$/.test(String(current || "").trim()) ? String(current).trim() : defaultHex;
+    inp.style.cssText = "flex:0 0 auto;width:46px;height:30px;padding:1px;border:1px solid var(--divider-color,#ccc);border-radius:6px;background:var(--card-background-color,#fff);cursor:pointer";
+    inp.addEventListener("change", (e) => onPick(e.target.value));
+    const rst = document.createElement("button");
+    rst.type = "button";
+    rst.className = "btn";
+    rst.textContent = "預設";
+    rst.title = "重設為隨主題的預設色";
+    rst.addEventListener("click", () => { inp.value = defaultHex; onPick(""); });
+    box.appendChild(inp);
+    box.appendChild(rst);
+    wrap.appendChild(lab);
+    wrap.appendChild(box);
+    return wrap;
+  }
+
   _section(title) {
     const sec = document.createElement("div");
     sec.className = "sec";
@@ -231,6 +259,8 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
       { value: "left", label: "左為北" },
     ], (v) => this._fire({ north_dir: v })));
     basic.appendChild(this._select("主題", c.theme || "auto", THEME_OPTIONS, (v) => this._fire({ theme: v })));
+    basic.appendChild(this._colorRow("全開啟顏色（填充）", c.open_color, "#a5d6a7", (v) => this._fire({ open_color: v })));
+    basic.appendChild(this._colorRow("全關閉顏色（底軌）", c.close_color, "#37474f", (v) => this._fire({ close_color: v })));
     basic.appendChild(this._text("標題（留白＝預設）", c.title || "", (v) => this._fire({ title: v })));
     return basic;
   }

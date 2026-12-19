@@ -98,6 +98,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   theme: "auto",
   level: "up", // 'up' | 'down' — one instance per level (two on the dashboard)
   north_dir: "up", // 'up'|'right'|'down'|'left' — 北側畫在畫面哪條邊（純視覺；判定不變）
+  open_color: "", // 全開啟（捲揚條填充）顏色；空＝依主題預設（淺綠）
+  close_color: "", // 全關閉（捲揚條底軌）顏色；空＝依主題預設（深灰藍）
 
   cover: Object.freeze({
     up_north: "cover.bei_shang_juan_yang",
@@ -253,6 +255,8 @@ export function normalizeConfig(raw) {
     theme: ["auto", "light", "dark"].includes(c.theme) ? c.theme : "auto",
     level: c.level === "down" ? "down" : "up",
     north_dir: ["up", "right", "down", "left"].includes(c.north_dir) ? c.north_dir : "up",
+    open_color: /^#[0-9a-fA-F]{3,8}$/.test(String(c.open_color ?? "").trim()) ? String(c.open_color).trim() : "",
+    close_color: /^#[0-9a-fA-F]{3,8}$/.test(String(c.close_color ?? "").trim()) ? String(c.close_color).trim() : "",
     cover,
     pos,
     wind_speed: pickEntity(c.wind_speed, DEFAULT_CONFIG.wind_speed),

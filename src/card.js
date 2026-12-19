@@ -217,7 +217,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   constructor() {
     super();
     this._config = normalizeConfig({});
-    this._rawConfig = {};
     this._hass = null;
     this._selSide = null;
     this._vm = null;
@@ -229,7 +228,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   }
 
   setConfig(config) {
-    this._rawConfig = config && typeof config === "object" ? config : {};
     this._config = normalizeConfig(config);
     this._selSide = null;
     this._render();
@@ -315,14 +313,16 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     );
   }
 
-  // Persist new sensor-station positions: merge the updated zones into the raw
-  // config and dispatch config-changed (caught by the card editor; ignored on the
-  // dashboard). `zones` are the resolved station objects (entity ids + px/py).
+  // Persist new sensor-station positions. `zones` are the resolved station
+  // objects (entity ids + px/py). Notifies the editor via `uninus-rollup-layout`
+  // — the editor re-fires config-changed, the only channel HA actually saves.
   _commitZones(zones) {
-    this._config = { ...this._config, zones }; // immediate local reflect (no editor round-trip wait)
-    const raw = { ...this._rawConfig, zones };
-    this._rawConfig = raw;
-    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: raw }, bubbles: true, composed: true }));
+    this._config = { ...this._config, zones }; // immediate local reflect
+    // HA persists `config-changed` only from the card *editor* element — a
+    // preview card's own config-changed has no listener, so it is dropped. Hand
+    // the new positions to the editor via a custom event; the editor re-fires
+    // config-changed (the channel hui-dialog-edit-card actually saves). See editor.js.
+    this.dispatchEvent(new CustomEvent("uninus-rollup-layout", { detail: { zones }, bubbles: true, composed: true }));
     this._render(); // re-render the chip at its new position right away
   }
 

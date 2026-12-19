@@ -79,7 +79,23 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     }
   }
   connectedCallback() {
+    // Catch drag-to-place layout events from the preview card and persist them
+    // via config-changed — the only channel hui-dialog-edit-card saves (a
+    // preview card's own config-changed is not handled by HA). See card.js
+    // _commitZones, which dispatches `uninus-rollup-layout`.
+    this._onLayout = (e) => {
+      const zones = e.detail && e.detail.zones;
+      if (Array.isArray(zones) && zones.length) this._fire({ zones });
+    };
+    document.addEventListener("uninus-rollup-layout", this._onLayout);
     this._render();
+  }
+
+  disconnectedCallback() {
+    if (this._onLayout) {
+      document.removeEventListener("uninus-rollup-layout", this._onLayout);
+      this._onLayout = null;
+    }
   }
 
   _fire(patch) {

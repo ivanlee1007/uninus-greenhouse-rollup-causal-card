@@ -37,6 +37,26 @@ const WIND_ARROWS = {
   西: { h: [78, 265], t: [42, 265] },
   西北: { h: [130, 82], t: [110, 62] },
 };
+// Lengthen a wind arrow so the centred speed capsule (52 wide) leaves shaft showing
+// on both sides: push the head toward the greenhouse (clamped to stay GAP outside it)
+// and the tail outward (clamped to the viewBox). North/south have less room and end
+// up shorter — an accepted trade-off. Returns [hx, hy, tx, ty].
+function lengthenArrow(h, t, gh, vbW, vbH) {
+  let hx = h[0], hy = h[1], tx = t[0], ty = t[1];
+  let ox = tx - hx, oy = ty - hy; // head→tail = outward direction
+  const ol = Math.hypot(ox, oy) || 1; ox /= ol; oy /= ol;
+  const HEAD_EXT = 26, TAIL_EXT = 30, GAP = 12, M = 10;
+  tx += ox * TAIL_EXT; ty += oy * TAIL_EXT; // tail further out, clamped to viewBox
+  tx = Math.max(M, Math.min(vbW - M, tx)); ty = Math.max(M, Math.min(vbH - M, ty));
+  hx -= ox * HEAD_EXT; hy -= oy * HEAD_EXT; // head inward (toward the greenhouse)
+  const L = gh.x - GAP, R = gh.x + gh.w + GAP, T = gh.y - GAP, B = gh.y + gh.h + GAP;
+  if (hx > L && hx < R && hy > T && hy < B) { // head entered the greenhouse+GAP zone → push out
+    const dL = hx - L, dR = R - hx, dT = hy - T, dB = B - hy;
+    const m = Math.min(dL, dR, dT, dB);
+    if (m === dL) hx = L; else if (m === dR) hx = R; else if (m === dT) hy = T; else hy = B;
+  }
+  return [Math.round(hx), Math.round(hy), Math.round(tx), Math.round(ty)];
+}
 // Windward glow bands per side (x, y, w, h).
 const GLOW_BANDS = { 北: [182, 76, 396, 42], 南: [182, 402, 396, 42], 西: [126, 136, 42, 258], 東: [590, 136, 42, 258] };
 // Zone chip anchor positions (default 3 zones; extra zones reuse positions).
@@ -712,25 +732,24 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // wind arrow (windward side, pointing inward), thickness ∝ wind speed
     const windCol = this._windCol(vm, level);
     const windMs = vm.wind.ms === null ? 0 : vm.wind.ms;
-    const sw = Math.min(2 + windMs * 0.42, 9);
+    const sw = Math.min(2 + windMs * 0.42, 9) * 2;
     const A = WIND_ARROWS[vm.wind.dir] || WIND_ARROWS["東"];
-    const Hx = A.h[0], Hy = A.h[1], Tx = A.t[0], Ty = A.t[1];
+    const [Hx, Hy, Tx, Ty] = lengthenArrow(A.h, A.t, GH, 780, 512);
     const wdx = Hx - Tx, wdy = Hy - Ty, wlen = Math.hypot(wdx, wdy) || 1;
     const wux = wdx / wlen, wuy = wdy / wlen, wpx = -wuy, wpy = wux;
     const headLen = sw * 1.7, headHalf = sw * 1.05;
     const bx = Hx - wux * headLen, by = Hy - wuy * headLen;
     p.push('<path d="M' + Tx + " " + Ty + " L" + bx.toFixed(1) + " " + by.toFixed(1) + '" stroke="' + windCol + '" stroke-width="' + sw.toFixed(2) + '" stroke-linecap="round"/>');
     p.push('<path d="M' + Hx + " " + Hy + " L" + (bx + wpx * headHalf).toFixed(1) + " " + (by + wpy * headHalf).toFixed(1) + " L" + (bx - wpx * headHalf).toFixed(1) + " " + (by - wpy * headHalf).toFixed(1) + ' Z" fill="' + windCol + '"/>');
-    // wind-speed capsule beside the shaft (offset clear of the same-colour shaft)
+    // wind-speed capsule centred on the shaft midpoint (置中於箭桿中間)
     const mx = (Tx + bx) / 2, my = (Ty + by) / 2;
-    const off = 12 + sw * 0.5;
-    const o1x = mx + wpx * off, o1y = my + wpy * off, o2x = mx - wpx * off, o2y = my - wpy * off;
-    const uiScore = (px, py) => Math.min(Math.hypot(px - 713, py - 58), Math.hypot(px - 66, py - 66), Math.hypot(px - 706, py - 177));
-    const useO1 = uiScore(o1x, o1y) >= uiScore(o2x, o2y);
-    const lx = useO1 ? o1x : o2x, ly = useO1 ? o1y : o2y;
+    const lx = mx, ly = my;
     const numTxt = vm.wind.ms === null ? "—" : vm.wind.ms.toFixed(1);
-    p.push('<g><rect x="' + (lx - 26).toFixed(1) + '" y="' + (ly - 9).toFixed(1) + '" width="52" height="18" rx="9" fill="' + windCol + '"/>' +
-      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 4.5).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:13.5px;font-weight:800">' + numTxt + '<tspan style="font-size:10px;font-weight:700"> m/s</tspan></text></g>');
+    // Two-line capsule (number over unit) — narrower than a single-line "5.1 m/s",
+    // so the lengthened shaft shows on both sides of the badge.
+    p.push('<g><rect x="' + (lx - 19).toFixed(1) + '" y="' + (ly - 14).toFixed(1) + '" width="38" height="28" rx="8" fill="' + windCol + '"/>' +
+      '<text x="' + lx.toFixed(1) + '" y="' + (ly - 1).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:13px;font-weight:800">' + numTxt + '</text>' +
+      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 10.5).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:8.5px;font-weight:700;opacity:0.9">m/s</text></g>');
     // rain overlay
     if (raining) {
       const drops = [];
@@ -800,10 +819,10 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // wind arrow (windward side, pointing inward), thickness ∝ wind speed
     const windCol = this._windCol(vm, level);
     const windMs = vm.wind.ms === null ? 0 : vm.wind.ms;
-    const sw = Math.min(2 + windMs * 0.42, 9);
+    const sw = Math.min(2 + windMs * 0.42, 9) * 2;
     const arrowsC = windArrowsC(G);
     const A = arrowsC[vm.wind.dir] || arrowsC["東"];
-    const Hx = A.h[0], Hy = A.h[1], Tx = A.t[0], Ty = A.t[1];
+    const [Hx, Hy, Tx, Ty] = lengthenArrow(A.h, A.t, G, 530, 540);
     const wdx = Hx - Tx, wdy = Hy - Ty, wlen = Math.hypot(wdx, wdy) || 1;
     const wux = wdx / wlen, wuy = wdy / wlen, wpx = -wuy, wpy = wux;
     const headLen = sw * 1.7, headHalf = sw * 1.05;
@@ -811,14 +830,13 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     p.push('<path d="M' + Tx + " " + Ty + " L" + bx.toFixed(1) + " " + by.toFixed(1) + '" stroke="' + windCol + '" stroke-width="' + sw.toFixed(2) + '" stroke-linecap="round"/>');
     p.push('<path d="M' + Hx + " " + Hy + " L" + (bx + wpx * headHalf).toFixed(1) + " " + (by + wpy * headHalf).toFixed(1) + " L" + (bx - wpx * headHalf).toFixed(1) + " " + (by - wpy * headHalf).toFixed(1) + ' Z" fill="' + windCol + '"/>');
     const mx = (Tx + bx) / 2, my = (Ty + by) / 2;
-    const off = 12 + sw * 0.5;
-    const o1x = mx + wpx * off, o1y = my + wpy * off, o2x = mx - wpx * off, o2y = my - wpy * off;
-    const uiScore = (px, py) => Math.min(Math.hypot(px - (G.x + G.w / 2), py - (oy + 31)), Math.hypot(px - ccx, py - ccy));
-    const useO1 = uiScore(o1x, o1y) >= uiScore(o2x, o2y);
-    const lx = useO1 ? o1x : o2x, ly = useO1 ? o1y : o2y;
+    const lx = mx, ly = my;
     const numTxt = vm.wind.ms === null ? "—" : vm.wind.ms.toFixed(1);
-    p.push('<g><rect x="' + (lx - 26).toFixed(1) + '" y="' + (ly - 9).toFixed(1) + '" width="52" height="18" rx="9" fill="' + windCol + '"/>' +
-      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 4.5).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:13.5px;font-weight:800">' + numTxt + '<tspan style="font-size:10px;font-weight:700"> m/s</tspan></text></g>');
+    // Two-line capsule (number over unit) — narrower than a single-line "5.1 m/s",
+    // so the lengthened shaft shows on both sides of the badge.
+    p.push('<g><rect x="' + (lx - 19).toFixed(1) + '" y="' + (ly - 14).toFixed(1) + '" width="38" height="28" rx="8" fill="' + windCol + '"/>' +
+      '<text x="' + lx.toFixed(1) + '" y="' + (ly - 1).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:13px;font-weight:800">' + numTxt + '</text>' +
+      '<text x="' + lx.toFixed(1) + '" y="' + (ly + 10.5).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:8.5px;font-weight:700;opacity:0.9">m/s</text></g>');
     // rain overlay
     if (raining) {
       const drops = [];

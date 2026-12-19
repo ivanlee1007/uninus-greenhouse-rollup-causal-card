@@ -889,8 +889,13 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // Side labels draw AFTER the wind arrow and carry a card-bg halo (.side-lbl),
     // so an oblique wind's arrow — which lands on a corner where the labels sit —
     // passes behind the text instead of covering it.
-    p.push(this._sideLbl(vm, level, topS, 176, 99, "end"));
-    p.push(this._sideLbl(vm, level, botS, 176, 429, "end"));
+    // N/S side-label y = strip-cluster centre + ~7px (half the glyph height), so
+    // the GLYPHS sit centred on the edge's strip pair — a baseline-at-centre
+    // placement floats the glyphs ~6.5px high, which made 南 look detached from
+    // its solid strip on up-level cards (v0.15.2). Clusters: top 82–115 (c 98.5),
+    // bottom 412–445 (c 428.5).
+    p.push(this._sideLbl(vm, level, topS, 176, 105.5, "end"));
+    p.push(this._sideLbl(vm, level, botS, 176, 435.5, "end"));
     p.push(this._sideLbl(vm, level, leftS, 134, 122, "middle"));
     p.push(this._sideLbl(vm, level, rightS, 626, 122, "middle"));
     // rain overlay
@@ -991,9 +996,11 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       '<text x="' + lx.toFixed(1) + '" y="' + (ly - 1).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:13px;font-weight:800">' + numTxt + '</text>' +
       '<text x="' + lx.toFixed(1) + '" y="' + (ly + 10.5).toFixed(1) + '" text-anchor="middle" fill="var(--card-bg)" style="font-size:8.5px;font-weight:700;opacity:0.9">m/s</text></g>');
     // Side labels draw AFTER the wind arrow (card-bg halo) so oblique winds —
-    // whose arrows land on the corners — never cover them.
-    p.push(this._sideLbl(vm, level, topS, G.x + 20, G.y - 2, "end"));
-    p.push(this._sideLbl(vm, level, botS, G.x + 20, G.y + G.h + 6, "end"));
+    // whose arrows land on the corners — never cover them. N/S y = strip-cluster
+    // centre + ~7px half glyph height (glyphs centred on the edge's strip pair;
+    // clusters: top 82–115 c 98.5, bottom 370–403 c 386.5 — v0.15.2).
+    p.push(this._sideLbl(vm, level, topS, G.x + 20, G.y + 5.5, "end"));
+    p.push(this._sideLbl(vm, level, botS, G.x + 20, G.y + G.h + 7.5, "end"));
     p.push(this._sideLbl(vm, level, leftS, G.x - 14, G.y + 18, "middle"));
     p.push(this._sideLbl(vm, level, rightS, G.x + G.w + 14, G.y + 18, "middle"));
     // rain overlay

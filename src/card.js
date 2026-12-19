@@ -529,40 +529,74 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return '<tspan fill="var(--sec)">無法推定</tspan>';
   }
 
-  _hStrip(vm, level, side, x, y, w, active, labelSide, compact) {
-    const other = level === "up" ? "down" : "up";
-    const c = vm.covers[level][side];
-    const ghost = vm.covers[other][side];
-    if (!active) {
+  // Roll-ups assigned to one side+level, in the user's order. Drives the
+  // multi-strip plan rendering (one strip segment per roll-up).
+  _rollupsFor(vm, side, level) {
+    return (vm.rollups || []).filter((r) => r.side === side && r.level === level).sort((a, b) => a.order - b.order);
+  }
+
+  // Draw every roll-up assigned to (side, level) along a horizontal (N/S) edge.
+  // `solid` = this level is the card's active level (full colour); otherwise it is
+  // the other level, drawn faint. One roll-up keeps the classic single-strip look
+  // (name centred, position + provenance to the right); several become one segment
+  // per roll-up along the edge, ordered by the user's drag order.
+  _hStrip(vm, level, side, x, y, w, solid, labelSide, compact) {
+    const rlist = this._rollupsFor(vm, side, level);
+    if (!rlist.length) return "";
+    if (rlist.length === 1) return this._hStripOne(vm, rlist[0], x, y, w, solid, labelSide, compact, true);
+    const gap = 5;
+    const segW = (w - gap * (rlist.length - 1)) / rlist.length;
+    return rlist.map((r, i) => this._hStripOne(vm, r, x + i * (segW + gap), y, segW, solid, labelSide, compact, false)).join("");
+  }
+  _hStripOne(vm, r, x, y, w, solid, labelSide, compact, single) {
+    const c = r;
+    if (!solid) {
       return (
         '<g aria-hidden="true"><rect class="strip-ghost" x="' + x + '" y="' + y + '" width="' + w + '" height="' + ST + '" rx="3"/>' +
-        (compact ? "" : '<text class="ghost-lbl" x="' + (x + w / 2) + '" y="' + (labelSide === "above" ? y - 4 : y + ST + 10) + '" text-anchor="middle">' + esc(ghost.name) + "（" + (ghost.pos === null ? "—" : ghost.pos + "%") + "）</text>") + "</g>"
+        (compact || w < 60 ? "" : '<text class="ghost-lbl" x="' + (x + w / 2) + '" y="' + (labelSide === "above" ? y - 4 : y + ST + 10) + '" text-anchor="middle">' + esc(c.name) + "（" + (c.pos === null ? "—" : c.pos + "%") + "）</text>") + "</g>"
       );
     }
     const posTxt = c.pos === null ? "—" : c.pos + "%";
     const fillW = c.pos === null ? 0 : (Math.max(0, Math.min(100, c.pos)) / 100) * w;
-    const cy = labelSide === "above" ? y - 5 : y + ST + 12;
     const aria = c.name + "捲揚 " + posTxt + " " + (c.state === "open" ? "已開啟" : "已關閉") + "，點擊查看因果";
-    return (
-      '<g data-side="' + side + '">' +
+    const track =
       '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 3) + '" y="' + (y - 4) + '" width="' + (w + 6) + '" height="' + (ST + 8) + '" rx="4"><title>' + esc(aria) + "</title></rect>" +
       '<rect class="strip-track" x="' + x + '" y="' + y + '" width="' + w + '" height="' + ST + '" rx="3"/>' +
       (fillW > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + fillW.toFixed(1) + '" height="' + ST + '" rx="3" fill="' + this._stripColor(c) + '"/>' : "") +
-      '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (w + 4) + '" height="' + (ST + 4) + '" rx="4"/>' +
-      '<text class="strip-lbl" x="' + (x + w / 2) + '" y="' + cy + '" text-anchor="middle">' + esc(c.name) + "</text>" +
-      '<text class="strip-pos" x="' + (x + w + 8) + '" y="' + (y + ST - 1) + '">' + posTxt + "</text>" +
-      '<text class="strip-meta" x="' + (x + w + 8) + '" y="' + (y + ST + 10) + '">' + this._provBadge(c.prov) + "</text></g>"
+      '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (w + 4) + '" height="' + (ST + 4) + '" rx="4"/>';
+    if (single) {
+      const cy = labelSide === "above" ? y - 5 : y + ST + 12;
+      return (
+        '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
+        '<text class="strip-lbl" x="' + (x + w / 2) + '" y="' + cy + '" text-anchor="middle">' + esc(c.name) + "</text>" +
+        '<text class="strip-pos" x="' + (x + w + 8) + '" y="' + (y + ST - 1) + '">' + posTxt + "</text>" +
+        '<text class="strip-meta" x="' + (x + w + 8) + '" y="' + (y + ST + 10) + '">' + this._provBadge(c.prov) + "</text></g>"
+      );
+    }
+    const showTxt = w >= 44;
+    return (
+      '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
+      (showTxt ? '<text class="strip-lbl" x="' + (x + w / 2) + '" y="' + (labelSide === "above" ? y - 5 : y + ST + 13) + '" text-anchor="middle">' + esc(c.name) + "</text>" : "") +
+      "</g>"
     );
   }
 
-  _vStrip(vm, level, side, x, y, h, active, labelSide, compact) {
-    const other = level === "up" ? "down" : "up";
-    const c = vm.covers[level][side];
-    const ghost = vm.covers[other][side];
-    if (!active) {
+  // Vertical (E/W) counterpart of _hStrip: N roll-ups become N segments stacked
+  // along the edge, in order. One roll-up keeps the classic single-strip look.
+  _vStrip(vm, level, side, x, y, h, solid, labelSide, compact) {
+    const rlist = this._rollupsFor(vm, side, level);
+    if (!rlist.length) return "";
+    if (rlist.length === 1) return this._vStripOne(vm, rlist[0], x, y, h, solid, labelSide, compact, true);
+    const gap = 5;
+    const segH = (h - gap * (rlist.length - 1)) / rlist.length;
+    return rlist.map((r, i) => this._vStripOne(vm, r, x, y + i * (segH + gap), segH, solid, labelSide, compact, false)).join("");
+  }
+  _vStripOne(vm, r, x, y, h, solid, labelSide, compact, single) {
+    const c = r;
+    if (!solid) {
       return (
         '<g aria-hidden="true"><rect class="strip-ghost" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + h + '" rx="3"/>' +
-        (compact ? "" : '<text class="ghost-lbl" x="' + (labelSide === "left" ? x - 5 : x + ST + 5) + '" y="' + (y + h / 2) + '" text-anchor="' + (labelSide === "left" ? "end" : "start") + '" dominant-baseline="middle">' + esc(ghost.name) + " " + (ghost.pos === null ? "—" : ghost.pos + "%") + "</text>") + "</g>"
+        (compact || h < 40 ? "" : '<text class="ghost-lbl" x="' + (labelSide === "left" ? x - 5 : x + ST + 5) + '" y="' + (y + h / 2) + '" text-anchor="' + (labelSide === "left" ? "end" : "start") + '" dominant-baseline="middle">' + esc(c.name) + " " + (c.pos === null ? "—" : c.pos + "%") + "</text>") + "</g>"
       );
     }
     const posTxt = c.pos === null ? "—" : c.pos + "%";
@@ -570,19 +604,28 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const anchor = labelSide === "left" ? "end" : "start";
     const lx = labelSide === "left" ? x - 6 : x + ST + 6;
     const aria = c.name + "捲揚 " + posTxt + " " + (c.state === "open" ? "已開啟" : "已關閉") + "，點擊查看因果";
-    // compact: name at strip top, omit pos/meta text (frees mid-height for the
-    // wind arrow + speed capsule; exact position lives in the detail panel).
-    const lblY = compact ? y + 14 : y + h / 2 - 6;
-    return (
-      '<g data-side="' + side + '">' +
+    const track =
       '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 4) + '" y="' + (y - 3) + '" width="' + (ST + 8) + '" height="' + (h + 6) + '" rx="4"><title>' + esc(aria) + "</title></rect>" +
       '<rect class="strip-track" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + h + '" rx="3"/>' +
       (fillH > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + fillH.toFixed(1) + '" rx="3" fill="' + this._stripColor(c) + '"/>' : "") +
-      '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (ST + 4) + '" height="' + (h + 4) + '" rx="4"/>' +
-      '<text class="strip-lbl" x="' + lx + '" y="' + lblY + '" text-anchor="' + anchor + '">' + esc(c.name) + "</text>" +
-      (compact ? "" :
-        '<text class="strip-pos" x="' + lx + '" y="' + (y + h / 2 + 7) + '" text-anchor="' + anchor + '">' + posTxt + "</text>" +
-        '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19) + '" text-anchor="' + anchor + '">' + this._provBadge(c.prov) + "</text>") + "</g>"
+      '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (ST + 4) + '" height="' + (h + 4) + '" rx="4"/>';
+    if (single) {
+      // compact: name at strip top, omit pos/meta text (frees mid-height for the
+      // wind arrow + speed capsule; exact position lives in the detail panel).
+      const lblY = compact ? y + 14 : y + h / 2 - 6;
+      return (
+        '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
+        '<text class="strip-lbl" x="' + lx + '" y="' + lblY + '" text-anchor="' + anchor + '">' + esc(c.name) + "</text>" +
+        (compact ? "" :
+          '<text class="strip-pos" x="' + lx + '" y="' + (y + h / 2 + 7) + '" text-anchor="' + anchor + '">' + posTxt + "</text>" +
+          '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19) + '" text-anchor="' + anchor + '">' + this._provBadge(c.prov) + "</text>") + "</g>"
+      );
+    }
+    const showTxt = h >= 40;
+    return (
+      '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
+      (showTxt ? '<text class="strip-lbl" x="' + lx + '" y="' + (y + h / 2) + '" text-anchor="' + anchor + '" dominant-baseline="middle">' + esc(c.name) + "</text>" : "") +
+      "</g>"
     );
   }
 
@@ -699,17 +742,17 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // compass
     p.push('<g><circle cx="66" cy="66" r="24" fill="none" stroke="var(--divider)" stroke-width="1.5"/><path d="M66 48 L60 66 L66 62 L72 66 Z" fill="var(--red)"/><text class="compass-t" x="66" y="42" text-anchor="middle">北</text></g>');
     // Fixed semantic slots: OUTER = 上捲揚 (eaves), INNER = 下捲揚 (side wall).
-    p.push(this._hStrip(vm, level, "北", 190, 82, 380, up, "above"));
-    p.push(this._hStrip(vm, level, "北", 190, 106, 380, !up, "below"));
+    p.push(this._hStrip(vm, "up", "北", 190, 82, 380, up, "above"));
+    p.push(this._hStrip(vm, "down", "北", 190, 106, 380, !up, "below"));
     p.push(this._sideLbl(vm, level, "北", 176, 99, "end"));
-    p.push(this._hStrip(vm, level, "南", 190, 436, 380, up, "below"));
-    p.push(this._hStrip(vm, level, "南", 190, 412, 380, !up, "above"));
+    p.push(this._hStrip(vm, "up", "南", 190, 436, 380, up, "below"));
+    p.push(this._hStrip(vm, "down", "南", 190, 412, 380, !up, "above"));
     p.push(this._sideLbl(vm, level, "南", 176, 429, "end"));
-    p.push(this._vStrip(vm, level, "西", 132, 140, 250, up, "left"));
-    p.push(this._vStrip(vm, level, "西", 156, 140, 250, !up, "right"));
+    p.push(this._vStrip(vm, "up", "西", 132, 140, 250, up, "left"));
+    p.push(this._vStrip(vm, "down", "西", 156, 140, 250, !up, "right"));
     p.push(this._sideLbl(vm, level, "西", 134, 122, "middle"));
-    p.push(this._vStrip(vm, level, "東", 620, 140, 250, up, "right"));
-    p.push(this._vStrip(vm, level, "東", 596, 140, 250, !up, "left"));
+    p.push(this._vStrip(vm, "up", "東", 620, 140, 250, up, "right"));
+    p.push(this._vStrip(vm, "down", "東", 596, 140, 250, !up, "left"));
     p.push(this._sideLbl(vm, level, "東", 626, 122, "middle"));
     // zone chips (approved slots for ≤3; grid beyond — center title hidden then)
     const zAnchors = wideZoneAnchors(vm.zones.length);
@@ -779,18 +822,18 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     }
     // strips (compact greenhouse; ghost labels omitted to free interior space)
     const sx = G.x + 30, swd = G.w - 60;
-    p.push(this._hStrip(vm, level, "北", sx, G.y - 18, swd, up, "above", true));
-    p.push(this._hStrip(vm, level, "北", sx, G.y + 6, swd, !up, "below", true));
+    p.push(this._hStrip(vm, "up", "北", sx, G.y - 18, swd, up, "above", true));
+    p.push(this._hStrip(vm, "down", "北", sx, G.y + 6, swd, !up, "below", true));
     p.push(this._sideLbl(vm, level, "北", G.x + 20, G.y - 2, "end"));
-    p.push(this._hStrip(vm, level, "南", sx, G.y + G.h + 8, swd, up, "below", true));
-    p.push(this._hStrip(vm, level, "南", sx, G.y + G.h - 16, swd, !up, "above", true));
+    p.push(this._hStrip(vm, "up", "南", sx, G.y + G.h + 8, swd, up, "below", true));
+    p.push(this._hStrip(vm, "down", "南", sx, G.y + G.h - 16, swd, !up, "above", true));
     p.push(this._sideLbl(vm, level, "南", G.x + 20, G.y + G.h + 6, "end"));
     const vy = G.y + 34, vht = G.h - 68;
-    p.push(this._vStrip(vm, level, "西", G.x - 18, vy, vht, up, "left", true));
-    p.push(this._vStrip(vm, level, "西", G.x + 6, vy, vht, !up, "right", true));
+    p.push(this._vStrip(vm, "up", "西", G.x - 18, vy, vht, up, "left", true));
+    p.push(this._vStrip(vm, "down", "西", G.x + 6, vy, vht, !up, "right", true));
     p.push(this._sideLbl(vm, level, "西", G.x - 14, G.y + 18, "middle"));
-    p.push(this._vStrip(vm, level, "東", G.x + G.w + 8, vy, vht, up, "right", true));
-    p.push(this._vStrip(vm, level, "東", G.x + G.w - 16, vy, vht, !up, "left", true));
+    p.push(this._vStrip(vm, "up", "東", G.x + G.w + 8, vy, vht, up, "right", true));
+    p.push(this._vStrip(vm, "down", "東", G.x + G.w - 16, vy, vht, !up, "left", true));
     p.push(this._sideLbl(vm, level, "東", G.x + G.w + 14, G.y + 18, "middle"));
     // zone chips (approved slots for ≤3; grid beyond — center title hidden then)
     const zAnchors = compactZoneAnchors(vm.zones.length, G);

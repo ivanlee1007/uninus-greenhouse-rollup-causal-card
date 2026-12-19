@@ -187,8 +187,48 @@ function resolveZones(c) {
   }));
 }
 
+// Resolve the roll-up list. A user-provided `rollups` array is the source of
+// truth (variable count, each bound to a side 北/東/南/西 + a level up/down +
+// its order within that side+level); when absent we migrate the legacy fixed
+// 8-key cover/pos map (one roll-up per side×level) so existing configs keep
+// working. This replaces the old fixed cover/pos model. Exported so the config
+// editor can reuse the exact same resolution + legacy migration.
+export function resolveRollups(c) {
+  const pickEntity = (v, fb) => (isEntity(v) ? v.trim() : fb);
+  const userRollups = Array.isArray(c.rollups) ? c.rollups.filter((r) => r && typeof r === "object") : [];
+  if (userRollups.length) {
+    return userRollups.map((r, i) => ({
+      key: str(r.key, "r" + (i + 1)),
+      label: str(r.label, "捲揚 " + (i + 1)),
+      side: SIDES.includes(r.side) ? r.side : "北",
+      level: r.level === "down" ? "down" : "up",
+      order: Number.isFinite(Number(r.order)) ? Number(r.order) : i + 1,
+      cover: isEntity(r.cover) ? r.cover.trim() : "",
+      pos: isEntity(r.pos) ? r.pos.trim() : "",
+    }));
+  }
+  // Legacy migration: one roll-up per side×level, order 1, labels 北上/東上/…
+  const out = [];
+  for (const level of ["up", "down"]) {
+    for (const side of SIDES) {
+      const k = SIDE_KEY[side];
+      out.push({
+        key: `${level}_${k}`,
+        label: side + (level === "up" ? "上" : "下"),
+        side,
+        level,
+        order: 1,
+        cover: pickEntity(c.cover && c.cover[`${level}_${k}`], DEFAULT_CONFIG.cover[`${level}_${k}`]),
+        pos: pickEntity(c.pos && c.pos[`${level}_${k}`], DEFAULT_CONFIG.pos[`${level}_${k}`]),
+      });
+    }
+  }
+  return out;
+}
+
 // Merge a user config over the defaults. Entity fields fall back to the default
-// when blank/invalid; the sensor-station list comes from resolveZones().
+// when blank/invalid; the sensor-station list comes from resolveZones(); the
+// roll-up list comes from resolveRollups().
 export function normalizeConfig(raw) {
   const c = raw && typeof raw === "object" ? raw : {};
   const pickEntity = (v, fallback) => (isEntity(v) ? v.trim() : fallback);
@@ -220,6 +260,7 @@ export function normalizeConfig(raw) {
     out_temp: pickEntity(c.out_temp, DEFAULT_CONFIG.out_temp),
     out_humd: pickEntity(c.out_humd, DEFAULT_CONFIG.out_humd),
     zones,
+    rollups: resolveRollups(c),
     th,
     feed_prefixes: DEFAULT_CONFIG.feed_prefixes,
     feed_max: Math.max(1, Math.min(8, num(c.feed_max, DEFAULT_CONFIG.feed_max))),
@@ -332,29 +373,37 @@ export function resolveRollup(hass, rawConfig) {
     s2Low: numOf(states, cfg.th.s2_low_temp),
   };
 
-  // Covers (both levels; the card shows the active level solid, the other ghost)
+  // Roll-ups: resolve each configured roll-up's cover state + position. The
+  // flat list (vm.rollups) drives the multi-strip plan view (one strip per
+  // roll-up, ordered within its side+level); vm.covers keeps a first-per-
+  // side×level map so the current single-strip rendering and detail panel keep
+  // working during the transition to the roll-up list.
+  const rollups = cfg.rollups.map((r) => {
+    const st = r.cover ? stateOf(states, r.cover) : null;
+    const cur = r.cover ? attrOf(states, r.cover, "current_position") : null;
+    const posNum = num(cur, null);
+    const posKnown = posNum !== null || (r.pos ? numOf(states, r.pos) !== null : false);
+    return {
+      key: r.key,
+      label: r.label,
+      side: r.side,
+      level: r.level,
+      order: r.order,
+      id: r.cover,
+      name: r.label,
+      state: st && ["open", "closed", "opening", "closing", "unavailable", "unknown"].includes(st) ? st : "unknown",
+      pos: posNum,
+      posKnown,
+      // v1 best-effort: provenance not yet wired (see header note).
+      prov: "unknown",
+      provNote: "v1 溯源未接通（需整合內部目標態／自動化觸發史）· 位置為 cover 回報估算",
+      changed: r.cover ? fmtLocalTime(lastChangedOf(states, r.cover)) : "",
+    };
+  });
   const covers = { up: {}, down: {} };
-  for (const level of ["up", "down"]) {
-    for (const side of SIDES) {
-      const k = SIDE_KEY[side];
-      const coverId = cfg.cover[`${level}_${k}`];
-      const posId = cfg.pos[`${level}_${k}`];
-      const st = stateOf(states, coverId);
-      const cur = attrOf(states, coverId, "current_position");
-      const posNum = num(cur, null);
-      const posKnown = posNum !== null || numOf(states, posId) !== null;
-      covers[level][side] = {
-        id: coverId,
-        name: side + (level === "up" ? "上" : "下"),
-        state: st && ["open", "closed", "opening", "closing", "unavailable", "unknown"].includes(st) ? st : "unknown",
-        pos: posNum,
-        posKnown,
-        // v1 best-effort: provenance not yet wired (see header note).
-        prov: "unknown",
-        provNote: "v1 溯源未接通（需整合內部目標態／自動化觸發史）· 位置為 cover 回報估算",
-        changed: fmtLocalTime(lastChangedOf(states, coverId)),
-      };
-    }
+  for (const r of rollups) {
+    const cell = covers[r.level][r.side];
+    if (!cell || r.order < cell.order) covers[r.level][r.side] = r;
   }
 
   // Auto on/total per level + best-effort recent-action feed
@@ -398,7 +447,7 @@ export function resolveRollup(hass, rawConfig) {
   }
   if (snapshotMax) snapshot = fmtLocalStamp(snapshotMax);
 
-  return { cfg, level: cfg.level, wind: { ms: windMs, dirText: windDirText, dir: windDir }, rain: { text: rainText, raining, boolOn: rainBool === "on", mismatch: rainMismatch }, out: { t: outT, h: outH }, zones, th, covers, auto, feed, snapshot };
+  return { cfg, level: cfg.level, wind: { ms: windMs, dirText: windDirText, dir: windDir }, rain: { text: rainText, raining, boolOn: rainBool === "on", mismatch: rainMismatch }, out: { t: outT, h: outH }, zones, th, covers, rollups, auto, feed, snapshot };
 }
 
 // ---- pure domain logic over the view model (unit-testable) ----

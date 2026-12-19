@@ -4,7 +4,7 @@
 // (dispatches `config-changed`); nothing here writes to Home Assistant. Uses the
 // native ha-entity-picker / ha-textfield frontend elements.
 
-import { THEME_OPTIONS, SIDES, DEFAULT_CONFIG, EDIT_STATE } from "./model.js";
+import { THEME_OPTIONS, SIDES, DEFAULT_CONFIG, EDIT_STATE, resolveRollups } from "./model.js";
 
 const esc = (s) =>
   String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -206,18 +206,24 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     }
     this._ed.appendChild(ths);
 
-    // --- covers ---
-    const covers = this._section("捲揚 cover（8）");
-    for (const level of ["up", "down"]) {
-      const lv = document.createElement("div");
-      lv.className = "hint";
-      lv.textContent = level === "up" ? "上捲揚（屋簷）" : "下捲揚（側牆）";
-      covers.appendChild(lv);
-      for (const [k, sideZh] of COVER_SIDES) {
-        covers.appendChild(this._picker(sideZh + (level === "up" ? "上" : "下"), cover[`${level}_${k}`], (v) => this._fire({ cover: { ...cover, [`${level}_${k}`]: v } }), ["cover"]));
-      }
-    }
-    this._ed.appendChild(covers);
+    // --- roll-ups (variable count; each bound to a side + level + order) ---
+    const rolls = this._section("捲揚（可變數量）");
+    const rlist = this._effRollups();
+    const usingLegacy = !(Array.isArray(c.rollups) && c.rollups.length);
+    const rh = document.createElement("div");
+    rh.className = "hint";
+    rh.textContent = usingLegacy
+      ? "目前使用預設 4 面×上/下 8 捲揚；新增或編輯任一欄位後，會轉為可自由增減的捲揚清單。每筆指定面向＋層級，同面同層的捲揚用 ▲▼ 調整順序（＝俯視圖沿邊排列）。"
+      : "每筆捲揚指定面向（北/東/南/西）＋層級（上/下）；同面同層的捲揚用 ▲▼ 調整順序（＝俯視圖沿邊排列）。一面可拆成多個捲揚。";
+    rolls.appendChild(rh);
+    const rAdd = document.createElement("button");
+    rAdd.type = "button";
+    rAdd.className = "btn add-btn";
+    rAdd.textContent = "➕ 新增捲揚";
+    rAdd.addEventListener("click", () => this._addRollup());
+    rolls.appendChild(rAdd);
+    rlist.forEach((r, i) => rolls.appendChild(this._rollupBox(i, r, rlist)));
+    this._ed.appendChild(rolls);
 
     // --- sensor stations (variable count; temp/humd/lux + optional sides) ---
     const zs = this._section("感測站（溫溼度·光照）");
@@ -340,5 +346,108 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
   _updateZone(i, patch) {
     const zones = this._effZones().map((z, idx) => (idx === i ? { ...z, ...patch } : z));
     this._fire({ zones });
+  }
+
+  // ---- roll-up list (variable count; replaces the legacy fixed cover/pos map) ----
+  // Effective roll-up list: the user's config.rollups when set, else the legacy
+  // 8-key cover/pos map migrated by the shared resolveRollups() (same logic the
+  // card uses, so the editor and the card never disagree).
+  _effRollups() {
+    return resolveRollups(this._config);
+  }
+  _fireRollups(list) {
+    this._fire({ rollups: list });
+  }
+  _addRollup() {
+    const list = this._effRollups();
+    list.push({ key: "r" + (list.length + 1), label: "捲揚 " + (list.length + 1), side: "北", level: "up", order: list.length + 1, cover: "", pos: "" });
+    this._fireRollups(list);
+  }
+  _removeRollup(i) {
+    const list = this._effRollups();
+    list.splice(i, 1);
+    this._fireRollups(list);
+  }
+  _updateRollup(i, patch) {
+    const list = this._effRollups().map((r, idx) => (idx === i ? { ...r, ...patch } : r));
+    this._fireRollups(list);
+  }
+  // Move roll-up i up/down within its own (side, level) group by swapping array
+  // slots with the nearest same-group neighbour, then renumbering order so the
+  // plan view's along-edge sequence follows the new order.
+  _moveRollup(i, dir) {
+    const list = this._effRollups();
+    const r = list[i];
+    if (!r) return;
+    let j = i + dir;
+    while (j >= 0 && j < list.length && !(list[j].side === r.side && list[j].level === r.level)) j += dir;
+    if (j < 0 || j >= list.length) return;
+    const a = list[i];
+    list[i] = list[j];
+    list[j] = a;
+    this._renumberRollups(list);
+    this._fireRollups(list);
+  }
+  // Reassign `order` = 1..n by array position within each (side, level) group.
+  _renumberRollups(list) {
+    const seen = {};
+    return list.map((r) => {
+      const g = r.side + "|" + r.level;
+      seen[g] = (seen[g] || 0) + 1;
+      return { ...r, order: seen[g] };
+    });
+  }
+  _rollupBox(i, r, list) {
+    const box = document.createElement("div");
+    box.className = "zone";
+    const head = document.createElement("div");
+    head.className = "zone-head";
+    const title = document.createElement("span");
+    title.className = "zone-title";
+    title.textContent = r.label || "捲揚";
+    title.title = "面向 " + r.side + " · " + (r.level === "up" ? "上捲揚" : "下捲揚");
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn del-btn";
+    del.textContent = "🗑 刪除";
+    del.addEventListener("click", () => this._removeRollup(i));
+    head.appendChild(title);
+    head.appendChild(del);
+    box.appendChild(head);
+    box.appendChild(this._text("標籤", r.label, (v) => this._updateRollup(i, { label: v })));
+    box.appendChild(this._select("面向", r.side, SIDES.map((s) => ({ value: s, label: s })), (v) => this._updateRollup(i, { side: v })));
+    box.appendChild(this._select("層級", r.level, [
+      { value: "up", label: "上捲揚（屋簷）" },
+      { value: "down", label: "下捲揚（側牆）" },
+    ], (v) => this._updateRollup(i, { level: v })));
+    box.appendChild(this._picker("cover", r.cover, (v) => this._updateRollup(i, { cover: v }), ["cover"]));
+    box.appendChild(this._picker("位置 sensor（選填）", r.pos, (v) => this._updateRollup(i, { pos: v }), ["input_number"]));
+    // order within this (side, level) group: ▲▼ swap with the nearest neighbour
+    const grp = list.filter((x) => x.side === r.side && x.level === r.level);
+    const posInGrp = grp.findIndex((x) => x.key === r.key) + 1;
+    const ord = document.createElement("div");
+    ord.className = "row";
+    const olab = document.createElement("label");
+    olab.textContent = "順序（同面同層 " + posInGrp + "/" + grp.length + "）";
+    const octl = document.createElement("div");
+    octl.style.cssText = "display:flex;gap:6px";
+    const up = document.createElement("button");
+    up.type = "button";
+    up.className = "btn";
+    up.textContent = "▲";
+    up.disabled = posInGrp <= 1;
+    up.addEventListener("click", () => this._moveRollup(i, -1));
+    const dn = document.createElement("button");
+    dn.type = "button";
+    dn.className = "btn";
+    dn.textContent = "▼";
+    dn.disabled = posInGrp >= grp.length;
+    dn.addEventListener("click", () => this._moveRollup(i, 1));
+    octl.appendChild(up);
+    octl.appendChild(dn);
+    ord.appendChild(olab);
+    ord.appendChild(octl);
+    box.appendChild(ord);
+    return box;
   }
 }

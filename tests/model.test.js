@@ -425,6 +425,18 @@ test("matchVerdict: cover key first, side+level fallback (pre-v0.3.2), order tie
   assert.equal(matchVerdict({ id: "cover.other", side: "南", level: "down", order: 1 }, shared), null);
 });
 
+test("matchVerdict: shared cover refines by side+level (test-fixture case, order null)", () => {
+  // The .223 fixture points 北上 AND 東下 at ONE cover — cover-only filtering
+  // would pick whichever sensor scans first; side+level must refine.
+  const cover = "cover.rollup_validation_chun_mo_ni_juan_yang";
+  const vs = [
+    { id: "s.east", st: "ok", a: { cover, side: "東", level: "down", order: null, head: "h", sub: "", pills: [], reasons: [], gates: [] } },
+    { id: "s.north", st: "blocked", a: { cover, side: "北", level: "up", order: null, head: "h", sub: "", pills: [], reasons: [], gates: [] } },
+  ];
+  assert.equal(matchVerdict({ id: cover, side: "北", level: "up", order: null }, vs).id, "s.north");
+  assert.equal(matchVerdict({ id: cover, side: "東", level: "down", order: null }, vs).id, "s.east");
+});
+
 test("matchProvenance: cover+side+level key, cover-only fallback", () => {
   const rollup = { id: "cover.bei_shang_juan_yang", side: "北", level: "up" };
   const provs = [

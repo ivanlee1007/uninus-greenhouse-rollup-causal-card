@@ -690,12 +690,17 @@ export function detectIntegration(states) {
 }
 
 // Match one card roll-up to its integration verdict sensor. Primary key: the
-// cover entity (integration v0.3.2+ exposes `cover`); pre-v0.3.2 sensors fall
-// back to side+level (verdicts are per-level, so identical within an entry).
-// `order` breaks ties on shared covers / split faces.
+// cover entity (integration v0.3.2+ exposes `cover`); a shared cover (test
+// fixtures point several roll-ups at one cover) refines by side+level, then
+// `order`. Pre-v0.3.2 sensors carry no cover → side+level fallback (verdicts
+// are per-level, so identical within an entry).
 export function matchVerdict(rollup, verdicts) {
   if (!rollup || !verdicts || !verdicts.length) return null;
   let cands = rollup.id ? verdicts.filter((v) => v.a.cover === rollup.id) : [];
+  if (cands.length > 1) {
+    const sl = cands.filter((v) => v.a.side === rollup.side && v.a.level === rollup.level);
+    if (sl.length) cands = sl;
+  }
   if (!cands.length) {
     cands = verdicts.filter((v) => v.a.side === rollup.side && v.a.level === rollup.level);
   }

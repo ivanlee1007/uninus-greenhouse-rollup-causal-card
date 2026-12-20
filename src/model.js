@@ -532,9 +532,13 @@ export function sideReasons(level, side, vm) {
     const ww = windwardSides("up", vm).includes(side);
     const over = vm.wind.ms !== null && vm.th.upWind !== null && vm.wind.ms >= vm.th.upWind;
     if (ww) {
-      out.push(over
-        ? { k: "強風關閉", cls: "no", txt: `迎風${side}側・風速 ${vm.wind.ms.toFixed(1)}≥${vm.th.upWind} 強制關閉` }
-        : { k: "迎風目標", cls: "wn", txt: `風速 ${vm.wind.ms === null ? "—" : vm.wind.ms.toFixed(1)}＜${vm.th.upWind} 未達關閉線` });
+      if (vm.th.upWind === null) {
+        out.push({ k: "迎風目標", cls: "wn", txt: `迎風${side}側・風速閾值未設定` });
+      } else {
+        out.push(over
+          ? { k: "強風關閉", cls: "no", txt: `迎風${side}側・風速 ${vm.wind.ms.toFixed(1)}≥${vm.th.upWind} 強制關閉` }
+          : { k: "迎風目標", cls: "wn", txt: `風速 ${vm.wind.ms === null ? "—" : vm.wind.ms.toFixed(1)}＜${vm.th.upWind} 未達關閉線` });
+      }
     } else {
       out.push({ k: "非迎風", cls: "ok", txt: "強風不強制關閉此側" });
     }

@@ -299,7 +299,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._config = normalizeConfig({});
     this._hass = null;
     this._selSide = null;
-    this._hoverSide = null;
+    this._hoverRollup = null;
     this._vm = null;
     this._editMode = EDIT_STATE.mode; // resume editor mode across preview re-creation
     this._locked = EDIT_STATE.locked; // freeze chip positions
@@ -474,16 +474,16 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._wire();
     // A live dashboard pushes hass updates several times a second; each one re-renders
     // and wipes the transient tooltip, which read as constant flicker. Re-show the tip
-    // for the side still hovered/focused (tracked in _hoverSide) right after re-wiring,
-    // with the fade suppressed so it reappears instantly instead of re-fading.
-    if (this._hoverSide && this._config.hover_reasons !== false) {
-      const hits = this._cardEl.querySelectorAll('[data-side="' + this._hoverSide + '"] .strip-hit');
+    // for the roll-up still hovered/focused (tracked in _hoverRollup) right after
+    // re-wiring, with the fade suppressed so it reappears instantly instead of re-fading.
+    if (this._hoverRollup && this._config.hover_reasons !== false) {
+      const hits = this._cardEl.querySelectorAll('[data-rollup="' + this._hoverRollup + '"] .strip-hit');
       for (const h of hits) {
         const plan = h.closest(".plan-wide, .plan-compact");
         if (plan && getComputedStyle(plan).display !== "none") {
           const tip = this._cardEl.querySelector(".side-tip");
           if (tip) tip.style.transition = "none";
-          this._showSideTip(this._hoverSide, h);
+          this._showSideTip(this._hoverRollup, h);
           if (tip) { void tip.offsetWidth; tip.style.transition = ""; }
           break;
         }
@@ -496,6 +496,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       const hit = g.querySelector(".strip-hit");
       if (!hit) return;
       const side = g.dataset.side;
+      const rollupKey = g.dataset.rollup;
       const act = () => {
         this._selSide = this._selSide === side ? null : side;
         this._render();
@@ -505,10 +506,10 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(); }
       });
       if (this._config.hover_reasons !== false) {
-        hit.addEventListener("mouseenter", () => { this._hoverSide = side; this._showSideTip(side, hit); });
-        hit.addEventListener("mouseleave", () => { this._hoverSide = null; this._hideSideTip(); });
-        hit.addEventListener("focus", () => { this._hoverSide = side; this._showSideTip(side, hit); });
-        hit.addEventListener("blur", () => { this._hoverSide = null; this._hideSideTip(); });
+        hit.addEventListener("mouseenter", () => { this._hoverRollup = rollupKey; this._showSideTip(rollupKey, hit); });
+        hit.addEventListener("mouseleave", () => { this._hoverRollup = null; this._hideSideTip(); });
+        hit.addEventListener("focus", () => { this._hoverRollup = rollupKey; this._showSideTip(rollupKey, hit); });
+        hit.addEventListener("blur", () => { this._hoverRollup = null; this._hideSideTip(); });
       }
     });
     // layout toolbar (card editor only)
@@ -697,10 +698,14 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         '<text class="strip-lbl" x="' + lxl + '" y="' + cy + '" text-anchor="' + lan + '">' + esc(c.name) + ' <tspan class="strip-pos">' + posTxt + '</tspan> ' + this._provBadge(c.prov, 'font-size="12" font-weight="700"') + "</text></g>"
       );
     }
+    // Multi-segment: give each roll-up the SAME full label as the single-strip case
+    // (name + position + provenance) centred on its own segment — a split face used
+    // to show bare names, dropping the %/prov the unsplit faces carry.
     const showTxt = w >= 44;
+    const mcy = labelSide === "above" ? y - 5 : y + ST + 12;
     return (
       '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
-      (showTxt ? '<text class="strip-lbl" x="' + (x + w / 2) + '" y="' + (labelSide === "above" ? y - 5 : y + ST + 13) + '" text-anchor="middle">' + esc(c.name) + "</text>" : "") +
+      (showTxt ? '<text class="strip-lbl" x="' + (x + w / 2) + '" y="' + mcy + '" text-anchor="middle">' + esc(c.name) + ' <tspan class="strip-pos">' + posTxt + '</tspan> ' + this._provBadge(c.prov, 'font-size="12" font-weight="700"') + "</text>" : "") +
       "</g>"
     );
   }
@@ -750,10 +755,17 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19 + dy) + '" text-anchor="' + anchor + '"' + (compact ? ' style="font-size:10px"' : '') + '>' + this._provBadge(c.prov) + "</text></g>"
       );
     }
+    // Multi-segment: full name/pos/prov stack per segment (same as the single case),
+    // centred on the segment.
     const showTxt = h >= 40;
+    const mly = y + h / 2 - 6;
     return (
       '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
-      (showTxt ? '<text class="strip-lbl" x="' + lx + '" y="' + (y + h / 2) + '" text-anchor="' + anchor + '" dominant-baseline="middle">' + esc(c.name) + "</text>" : "") +
+      (showTxt
+        ? '<text class="strip-lbl" x="' + lx + '" y="' + mly + '" text-anchor="' + anchor + '">' + esc(c.name) + "</text>" +
+          '<text class="strip-pos" x="' + lx + '" y="' + (y + h / 2 + 7) + '" text-anchor="' + anchor + '">' + posTxt + "</text>" +
+          '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19) + '" text-anchor="' + anchor + '"' + (compact ? ' style="font-size:10px"' : "") + ">" + this._provBadge(c.prov) + "</text>"
+        : "") +
       "</g>"
     );
   }
@@ -1106,11 +1118,15 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return inner ? '<div class="detail show">' + inner + "</div>" : "";
   }
 
-  _showSideTip(side, hitEl) {
+  _showSideTip(rollupKey, hitEl) {
     if (this._config.hover_reasons === false) return;
     const tip = this._cardEl.querySelector(".side-tip");
     if (!tip) return;
-    tip.innerHTML = this._sideTipHTML(side);
+    // The hovered segment is ONE roll-up (a face can be split into several); resolve
+    // its side from the roll-up list so the tip opens on the correct inner side.
+    const rollup = ((this._vm && this._vm.rollups) || []).find((x) => x.key === rollupKey);
+    const side = rollup ? rollup.side : "北";
+    tip.innerHTML = this._sideTipHTML(rollupKey);
     tip.classList.add("show");
     const cardRect = this._cardEl.getBoundingClientRect();
     const r = hitEl.getBoundingClientRect();
@@ -1134,30 +1150,23 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     if (tip) tip.classList.remove("show");
   }
 
-  _sideTipHTML(side) {
+  _sideTipHTML(rollupKey) {
     const vm = this._vm;
-    const level = this._config.level;
-    const levels = level === "both" ? ["up", "down"] : [level];
-    const blocks = [];
-    let prov = null;
-    for (const lv of levels) {
-      const c = vm.covers[lv] && vm.covers[lv][side];
-      if (!c) continue;
-      if (!prov) prov = c;
-      const tag = level === "both" ? '<span class="tip-lv">' + (lv === "up" ? "上" : "下") + "</span>" : "";
-      const chips = sideReasons(lv, side, vm).map((r) =>
-        '<span class="chip ' + r.cls + '">' + (r.cls === "ok" ? "✓ " : r.cls === "no" ? "✗ " : "⚠ ") + esc(r.k) + " " + esc(r.txt) + "</span>"
-      ).join("");
-      blocks.push(
-        '<div class="tip-blk"><div class="tip-hd">' + esc(c.name) + tag +
-        '<span class="tip-pos">' + (c.pos === null ? "—" : c.pos + "%") + "</span>" +
-        '<span class="tip-st">' + (c.state === "open" ? "已開啟" : c.state === "closed" ? "已關閉" : esc(c.state)) + "</span></div>" +
-        '<div class="tip-chips">' + chips + "</div></div>"
-      );
-    }
-    if (!blocks.length) return "";
-    const provTxt = prov && prov.prov === "fact" ? "事實" : prov && prov.prov === "inferred" ? "推定" : "無法推定";
-    return blocks.join('<div class="tip-sep"></div>') + '<div class="tip-prov">溯源 <b>' + provTxt + "</b>・點擊看完整因果</div>";
+    // Keyed by the specific roll-up (data-rollup), NOT the face — a split face has
+    // several roll-ups and each segment must describe ITS OWN position/state. Gates
+    // stay per-side (sideReasons): roll-ups on one face correctly share them.
+    const c = (vm.rollups || []).find((x) => x.key === rollupKey);
+    if (!c) return "";
+    const chips = sideReasons(c.level, c.side, vm).map((rr) =>
+      '<span class="chip ' + rr.cls + '">' + (rr.cls === "ok" ? "✓ " : rr.cls === "no" ? "✗ " : "⚠ ") + esc(rr.k) + " " + esc(rr.txt) + "</span>"
+    ).join("");
+    const tag = this._config.level === "both" ? '<span class="tip-lv">' + (c.level === "up" ? "上" : "下") + "</span>" : "";
+    const provTxt = c.prov === "fact" ? "事實" : c.prov === "inferred" ? "推定" : "無法推定";
+    return '<div class="tip-blk"><div class="tip-hd">' + esc(c.name) + tag +
+      '<span class="tip-pos">' + (c.pos === null ? "—" : c.pos + "%") + "</span>" +
+      '<span class="tip-st">' + (c.state === "open" ? "已開啟" : c.state === "closed" ? "已關閉" : esc(c.state)) + "</span></div>" +
+      '<div class="tip-chips">' + chips + "</div></div>" +
+      '<div class="tip-prov">溯源 <b>' + provTxt + "</b>・點擊看完整因果</div>";
   }
 
   _feed(vm, level) {

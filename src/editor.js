@@ -193,6 +193,23 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     return wrap;
   }
 
+  // Native checkbox row (HA frontend toggles do not reliably render inside this
+  // shadow DOM — same reason _text/_select use native controls). Defaults on.
+  _bool(label, value, onToggle) {
+    const wrap = document.createElement("div");
+    wrap.className = "row";
+    const lab = document.createElement("label");
+    lab.textContent = label;
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = value !== false;
+    cb.style.cssText = "width:18px;height:18px;cursor:pointer;justify-self:start;accent-color:var(--primary-color,#0a6ed1)";
+    cb.addEventListener("change", (e) => onToggle(e.target.checked));
+    wrap.appendChild(lab);
+    wrap.appendChild(cb);
+    return wrap;
+  }
+
   // Color picker row: native <input type="color"> + a reset-to-theme-default button.
   // current empty/invalid → show defaultHex in the picker (it needs a value), but the
   // config stays "" so the card keeps its theme-adaptive default until changed.
@@ -291,6 +308,11 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     basic.appendChild(this._text("卡片標題（留白＝不顯示）", c.title == null ? td.title : c.title, (v) => this._fire({ title: v }), "留白＝不顯示"));
     basic.appendChild(this._text("溫室標題（留白＝不顯示）", c.gh_title == null ? td.gh_title : c.gh_title, (v) => this._fire({ gh_title: v }), "留白＝不顯示"));
     basic.appendChild(this._text("溫室圖例（留白＝不顯示）", c.gh_legend == null ? td.gh_legend : c.gh_legend, (v) => this._fire({ gh_legend: v }), "留白＝不顯示"));
+    const hoverHint = document.createElement("div");
+    hoverHint.className = "hint";
+    hoverHint.textContent = "滑鼠經過各面浮動顯示做動原因；點擊仍開啟完整 detail。";
+    basic.appendChild(hoverHint);
+    basic.appendChild(this._bool("滑鼠經過顯示做動原因", c.hover_reasons, (v) => this._fire({ hover_reasons: v })));
     return basic;
   }
 

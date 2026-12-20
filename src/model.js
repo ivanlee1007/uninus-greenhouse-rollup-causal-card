@@ -168,6 +168,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   }),
   feed_max: 3,
   show_rules: true,
+  hover_reasons: true,
 });
 
 // Resolve the sensor-station list. A user-provided `zones` array is the source
@@ -291,6 +292,7 @@ export function normalizeConfig(raw) {
     feed_prefixes: DEFAULT_CONFIG.feed_prefixes,
     feed_max: Math.max(1, Math.min(8, num(c.feed_max, DEFAULT_CONFIG.feed_max))),
     show_rules: bool(c.show_rules, true),
+    hover_reasons: bool(c.hover_reasons, true),
   };
 }
 
@@ -517,6 +519,30 @@ export function sideGates(level, side, vm) {
     out.push({ k: "s2 閘門", ok: zt !== null && s2 !== null && zt >= s2, txt: `${zt === null ? "—" : zt}${zt !== null && s2 !== null && zt >= s2 ? "≥" : "＜"}${s2 === null ? "—" : s2}` });
   }
   return out;
+}
+
+// Per-side causal reasons — canonical source for BOTH the hover tip and the
+// detail panel so the two never disagree. level is "up" or "down" (callers
+// split "both"). Returns [{k, cls, txt}] with cls in ok/no/wn for chip colour.
+// up: windward/strong-wind gate (WIND_CLOSE_MAP + upWind) + temp gate; down:
+// delegates to sideGates (wind-direction guard + s1/s2).
+export function sideReasons(level, side, vm) {
+  if (level === "up") {
+    const out = [];
+    const ww = windwardSides("up", vm).includes(side);
+    const over = vm.wind.ms !== null && vm.th.upWind !== null && vm.wind.ms >= vm.th.upWind;
+    if (ww) {
+      out.push(over
+        ? { k: "強風關閉", cls: "no", txt: `迎風${side}側・風速 ${vm.wind.ms.toFixed(1)}≥${vm.th.upWind} 強制關閉` }
+        : { k: "迎風目標", cls: "wn", txt: `風速 ${vm.wind.ms === null ? "—" : vm.wind.ms.toFixed(1)}＜${vm.th.upWind} 未達關閉線` });
+    } else {
+      out.push({ k: "非迎風", cls: "ok", txt: "強風不強制關閉此側" });
+    }
+    const tg = sideGates("up", side, vm)[0];
+    if (tg) out.push({ k: tg.k, cls: tg.ok ? "ok" : "no", txt: tg.txt });
+    return out;
+  }
+  return sideGates("down", side, vm).map((g) => ({ k: g.k, cls: g.ok ? (g.warn ? "wn" : "ok") : "no", txt: g.txt }));
 }
 
 function zoneTempRange(vm) {

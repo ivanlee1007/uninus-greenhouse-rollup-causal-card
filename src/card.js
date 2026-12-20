@@ -13,6 +13,7 @@ import {
   resolveRollup,
   computeVerdict,
   sideGates,
+  sideReasons,
   windwardSides,
   zoneOfSide,
   SIDES,
@@ -248,6 +249,17 @@ const STYLES = `
   .chip.no{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
   .chip.wn{background:color-mix(in srgb,var(--amber) 15%,transparent);color:var(--amber)}
   .causal-card.theme-dark .chip.ok{background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--sec)}
+  .side-tip{position:absolute;z-index:50;max-width:252px;background:var(--card-bg);border:1px solid var(--divider);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:9px 11px;opacity:0;visibility:hidden;transition:opacity .14s,visibility .14s;pointer-events:none}
+  .side-tip.show{opacity:1;visibility:visible}
+  .side-tip .tip-hd{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
+  .side-tip .tip-lv{font-size:9px;font-weight:700;color:var(--sec);background:var(--sub-bg);border-radius:4px;padding:1px 5px}
+  .side-tip .tip-pos{font-weight:700;color:var(--text)}
+  .side-tip .tip-st{font-size:10px;font-weight:600;color:var(--sec)}
+  .side-tip .tip-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+  .side-tip .chip{font-size:10px;padding:2px 7px}
+  .side-tip .tip-sep{height:1px;background:var(--divider);margin:7px 0}
+  .side-tip .tip-prov{margin-top:7px;padding-top:6px;border-top:1px solid var(--divider);font-size:10px;color:var(--sec)}
+  .side-tip .tip-prov b{color:var(--text)}
   .inf-badge{font-size:calc(var(--fs)*0.55);font-weight:800;padding:1.5px 7px;border-radius:999px;background:color-mix(in srgb,var(--primary) 14%,transparent);color:var(--primary)}
   .fact-badge{font-size:calc(var(--fs)*0.55);font-weight:800;padding:1.5px 7px;border-radius:999px;background:color-mix(in srgb,var(--amber) 15%,transparent);color:var(--amber)}
 
@@ -445,6 +457,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       this._verdict(vm, level) +
       this._layoutBar() +
       '<div class="plan-scroll"><div class="plan-wide">' + this._plan(vm, level) + '</div><div class="plan-compact">' + this._planCompact(vm, level) + "</div></div>" +
+      '<div class="side-tip" aria-hidden="true"></div>' +
       this._detail(vm, level) +
       this._feed(vm, level) +
       (this._config.show_rules ? this._rules(level) : "");
@@ -464,14 +477,21 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._cardEl.querySelectorAll("[data-side]").forEach((g) => {
       const hit = g.querySelector(".strip-hit");
       if (!hit) return;
+      const side = g.dataset.side;
       const act = () => {
-        this._selSide = this._selSide === g.dataset.side ? null : g.dataset.side;
+        this._selSide = this._selSide === side ? null : side;
         this._render();
       };
       hit.addEventListener("click", act);
       hit.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(); }
       });
+      if (this._config.hover_reasons !== false) {
+        hit.addEventListener("mouseenter", () => this._showSideTip(side, hit));
+        hit.addEventListener("mouseleave", () => this._hideSideTip());
+        hit.addEventListener("focus", () => this._showSideTip(side, hit));
+        hit.addEventListener("blur", () => this._hideSideTip());
+      }
     });
     // layout toolbar (card editor only)
     this._cardEl.querySelectorAll("[data-lb]").forEach((btn) => {
@@ -638,7 +658,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const fillW = c.pos === null ? 0 : (Math.max(0, Math.min(100, c.pos)) / 100) * w;
     const aria = c.name + "捲揚 " + posTxt + " " + (c.state === "open" ? "已開啟" : "已關閉") + "，點擊查看因果";
     const track =
-      '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 3) + '" y="' + (y - 4) + '" width="' + (w + 6) + '" height="' + (ST + 8) + '" rx="4"><title>' + esc(aria) + "</title></rect>" +
+      '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 3) + '" y="' + (y - 4) + '" width="' + (w + 6) + '" height="' + (ST + 8) + '" rx="4">' + (this._config.hover_reasons === false ? "<title>" + esc(aria) + "</title>" : "") + "</rect>" +
       '<rect class="strip-track" x="' + x + '" y="' + y + '" width="' + w + '" height="' + ST + '" rx="3"/>' +
       (fillW > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + fillW.toFixed(1) + '" height="' + ST + '" rx="3" style="fill:var(--strip-open)"/>' : "") +
       '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (w + 4) + '" height="' + (ST + 4) + '" rx="4"/>';
@@ -691,7 +711,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const lx = labelSide === "left" ? x - 6 : x + ST + 6;
     const aria = c.name + "捲揚 " + posTxt + " " + (c.state === "open" ? "已開啟" : "已關閉") + "，點擊查看因果";
     const track =
-      '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 4) + '" y="' + (y - 3) + '" width="' + (ST + 8) + '" height="' + (h + 6) + '" rx="4"><title>' + esc(aria) + "</title></rect>" +
+      '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 4) + '" y="' + (y - 3) + '" width="' + (ST + 8) + '" height="' + (h + 6) + '" rx="4">' + (this._config.hover_reasons === false ? "<title>" + esc(aria) + "</title>" : "") + "</rect>" +
       '<rect class="strip-track" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + h + '" rx="3"/>' +
       (fillH > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + fillH.toFixed(1) + '" rx="3" style="fill:var(--strip-open)"/>' : "") +
       '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (ST + 4) + '" height="' + (h + 4) + '" rx="4"/>';
@@ -1046,7 +1066,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const block = (lv) => {
       const c = vm.covers[lv][this._selSide];
       if (!c) return "";
-      const gs = sideGates(lv, this._selSide, vm);
+      const gs = sideReasons(lv, this._selSide, vm);
       const provChip = c.prov === "inferred" ? '<span class="inf-badge">推定</span>' : c.prov === "fact" ? '<span class="fact-badge">事實</span>' : "";
       const stateChip = c.state === "open" ? '<span class="chip ok">已開啟</span>' : c.state === "closed" ? '<span class="chip">已關閉</span>' : '<span class="chip">' + esc(c.state) + "</span>";
       const tag = level === "both" ? '<span class="chip">' + (lv === "up" ? "上捲揚" : "下捲揚") + "</span>" : "";
@@ -1055,7 +1075,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         '<span class="chip">' + (c.pos === null ? "—" : c.pos + "%") + " · 估算</span>" +
         (c.changed ? '<span class="chip">狀態變更 ' + esc(c.changed) + "</span>" : "") + provChip + "</div>" +
         '<div class="d-body">此側開啟閘門：</div><div class="chips">' +
-        gs.map((g) => '<span class="chip ' + (g.ok ? (g.warn ? "wn" : "ok") : "no") + '">' + (g.ok ? (g.warn ? "⚠" : "✓") : "✗") + " " + esc(g.k) + " " + esc(g.txt) + "</span>").join("") + "</div>" +
+        gs.map((g) => '<span class="chip ' + g.cls + '">' + (g.cls === "ok" ? "✓" : g.cls === "no" ? "✗" : "⚠") + " " + esc(g.k) + " " + esc(g.txt) + "</span>").join("") + "</div>" +
         '<div class="d-body">最後動作：<b>無法推定</b> — ' + esc(c.provNote) + "</div>"
       );
     };
@@ -1063,6 +1083,60 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       ? [block("up"), block("down")].filter(Boolean).join('<div class="d-sep"></div>')
       : block(level);
     return inner ? '<div class="detail show">' + inner + "</div>" : "";
+  }
+
+  _showSideTip(side, hitEl) {
+    if (this._config.hover_reasons === false) return;
+    const tip = this._cardEl.querySelector(".side-tip");
+    if (!tip) return;
+    tip.innerHTML = this._sideTipHTML(side);
+    tip.classList.add("show");
+    const cardRect = this._cardEl.getBoundingClientRect();
+    const r = hitEl.getBoundingClientRect();
+    const tw = tip.offsetWidth;
+    const th = tip.offsetHeight;
+    const cx = r.left - cardRect.left + r.width / 2;
+    const cy = r.top - cardRect.top + r.height / 2;
+    let left, top;
+    if (side === "北") { left = cx - tw / 2; top = r.bottom - cardRect.top + 9; }
+    else if (side === "南") { left = cx - tw / 2; top = r.top - cardRect.top - th - 9; }
+    else if (side === "東") { left = r.left - cardRect.left - tw - 9; top = cy - th / 2; }
+    else { left = r.right - cardRect.left + 9; top = cy - th / 2; }
+    left = Math.max(6, Math.min(left, cardRect.width - tw - 6));
+    top = Math.max(2, Math.min(top, cardRect.height - th - 2));
+    tip.style.left = left + "px";
+    tip.style.top = top + "px";
+  }
+
+  _hideSideTip() {
+    const tip = this._cardEl.querySelector(".side-tip");
+    if (tip) tip.classList.remove("show");
+  }
+
+  _sideTipHTML(side) {
+    const vm = this._vm;
+    const level = this._config.level;
+    const levels = level === "both" ? ["up", "down"] : [level];
+    const blocks = [];
+    let prov = null;
+    for (const lv of levels) {
+      const c = vm.covers[lv] && vm.covers[lv][side];
+      if (!c) continue;
+      if (!prov) prov = c;
+      const tag = level === "both" ? '<span class="tip-lv">' + (lv === "up" ? "上" : "下") + "</span>" : "";
+      const chips = sideReasons(lv, side, vm).map((r) =>
+        '<span class="chip ' + r.cls + '">' + (r.cls === "ok" ? "✓ " : r.cls === "no" ? "✗ " : "⚠ ") + esc(r.k) + " " + esc(r.txt) + "</span>"
+      ).join("");
+      blocks.push(
+        '<div class="tip-blk"><div class="tip-hd">' + esc(c.name) + tag +
+        '<span class="tip-pos">' + (c.pos === null ? "—" : c.pos + "%") + "</span>" +
+        '<span class="tip-st">' + (c.state === "open" ? "已開啟" : c.state === "closed" ? "已關閉" : esc(c.state)) + "</span></div>" +
+        '<div class="tip-chips">' + chips + "</div></div>"
+      );
+    }
+    if (!blocks.length) return "";
+    const provTxt = prov && prov.prov === "fact" ? "事實" : prov && prov.prov === "inferred" ? "推定" : "無法推定";
+    return blocks.join('<div class="tip-sep"></div>') + '<div class="tip-prov">溯源 <b>' + provTxt + "</b>・點擊看完整因果</div>";
   }
 
   _feed(vm, level) {

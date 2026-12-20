@@ -436,12 +436,17 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     const zones = this._effZones();
     zones.push({ key: "z" + (zones.length + 1), label: "感測站 " + (zones.length + 1), sides: [], temp: "", humd: "", lux: "", px: null, py: null });
     this._fire({ zones });
+    this._render();
   }
 
   _removeZone(i) {
     const zones = this._effZones();
     zones.splice(i, 1);
     this._fire({ zones });
+    // Structural change: re-render the panel explicitly. The card updates via
+    // config-changed, but HA's setConfig echo is skipped by the _cfgEq guard
+    // (this._config is already current), so without this the removed box lingers.
+    this._render();
   }
 
   _toggleSide(i, side) {
@@ -454,6 +459,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     else s.push(side);
     zones[i] = { ...z, sides: SIDES.filter((x) => s.includes(x)) };
     this._fire({ zones });
+    this._render();
   }
 
   _sideToggles(i, sides) {

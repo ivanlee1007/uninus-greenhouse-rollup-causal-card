@@ -299,6 +299,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._config = normalizeConfig({});
     this._hass = null;
     this._selSide = null;
+    this._hoverSide = null;
     this._vm = null;
     this._editMode = EDIT_STATE.mode; // resume editor mode across preview re-creation
     this._locked = EDIT_STATE.locked; // freeze chip positions
@@ -471,6 +472,23 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     if (hexOk.test(cc)) this._cardEl.style.setProperty("--strip-close", cc);
     else this._cardEl.style.removeProperty("--strip-close");
     this._wire();
+    // A live dashboard pushes hass updates several times a second; each one re-renders
+    // and wipes the transient tooltip, which read as constant flicker. Re-show the tip
+    // for the side still hovered/focused (tracked in _hoverSide) right after re-wiring,
+    // with the fade suppressed so it reappears instantly instead of re-fading.
+    if (this._hoverSide && this._config.hover_reasons !== false) {
+      const hits = this._cardEl.querySelectorAll('[data-side="' + this._hoverSide + '"] .strip-hit');
+      for (const h of hits) {
+        const plan = h.closest(".plan-wide, .plan-compact");
+        if (plan && getComputedStyle(plan).display !== "none") {
+          const tip = this._cardEl.querySelector(".side-tip");
+          if (tip) tip.style.transition = "none";
+          this._showSideTip(this._hoverSide, h);
+          if (tip) { void tip.offsetWidth; tip.style.transition = ""; }
+          break;
+        }
+      }
+    }
   }
 
   _wire() {
@@ -487,10 +505,10 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(); }
       });
       if (this._config.hover_reasons !== false) {
-        hit.addEventListener("mouseenter", () => this._showSideTip(side, hit));
-        hit.addEventListener("mouseleave", () => this._hideSideTip());
-        hit.addEventListener("focus", () => this._showSideTip(side, hit));
-        hit.addEventListener("blur", () => this._hideSideTip());
+        hit.addEventListener("mouseenter", () => { this._hoverSide = side; this._showSideTip(side, hit); });
+        hit.addEventListener("mouseleave", () => { this._hoverSide = null; this._hideSideTip(); });
+        hit.addEventListener("focus", () => { this._hoverSide = side; this._showSideTip(side, hit); });
+        hit.addEventListener("blur", () => { this._hoverSide = null; this._hideSideTip(); });
       }
     });
     // layout toolbar (card editor only)
@@ -658,7 +676,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const fillW = c.pos === null ? 0 : (Math.max(0, Math.min(100, c.pos)) / 100) * w;
     const aria = c.name + "捲揚 " + posTxt + " " + (c.state === "open" ? "已開啟" : "已關閉") + "，點擊查看因果";
     const track =
-      '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 3) + '" y="' + (y - 4) + '" width="' + (w + 6) + '" height="' + (ST + 8) + '" rx="4">' + (this._config.hover_reasons === false ? "<title>" + esc(aria) + "</title>" : "") + "</rect>" +
+      '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 3) + '" y="' + (y - 12) + '" width="' + (w + 6) + '" height="' + (ST + 24) + '" rx="4">' + (this._config.hover_reasons === false ? "<title>" + esc(aria) + "</title>" : "") + "</rect>" +
       '<rect class="strip-track" x="' + x + '" y="' + y + '" width="' + w + '" height="' + ST + '" rx="3"/>' +
       (fillW > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + fillW.toFixed(1) + '" height="' + ST + '" rx="3" style="fill:var(--strip-open)"/>' : "") +
       '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (w + 4) + '" height="' + (ST + 4) + '" rx="4"/>';
@@ -711,7 +729,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const lx = labelSide === "left" ? x - 6 : x + ST + 6;
     const aria = c.name + "捲揚 " + posTxt + " " + (c.state === "open" ? "已開啟" : "已關閉") + "，點擊查看因果";
     const track =
-      '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 4) + '" y="' + (y - 3) + '" width="' + (ST + 8) + '" height="' + (h + 6) + '" rx="4">' + (this._config.hover_reasons === false ? "<title>" + esc(aria) + "</title>" : "") + "</rect>" +
+      '<rect class="strip-hit" role="button" tabindex="0" aria-label="' + esc(aria) + '" x="' + (x - 12) + '" y="' + (y - 3) + '" width="' + (ST + 24) + '" height="' + (h + 6) + '" rx="4">' + (this._config.hover_reasons === false ? "<title>" + esc(aria) + "</title>" : "") + "</rect>" +
       '<rect class="strip-track" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + h + '" rx="3"/>' +
       (fillH > 0 ? '<rect class="strip-fill" x="' + x + '" y="' + y + '" width="' + ST + '" height="' + fillH.toFixed(1) + '" rx="3" style="fill:var(--strip-open)"/>' : "") +
       '<rect class="strip-frame" x="' + (x - 2) + '" y="' + (y - 2) + '" width="' + (ST + 4) + '" height="' + (h + 4) + '" rx="4"/>';

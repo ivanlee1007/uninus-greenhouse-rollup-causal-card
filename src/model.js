@@ -8,14 +8,17 @@
 // gates) lives here as PURE functions over the view model so it is unit-testable
 // without Home Assistant. resolveRollup() is the thin hass adapter on top.
 //
-// BEST-EFFORT / FLAGGED FOR ITERATION (v1):
-//   - Cover provenance (fact / inferred / unknown): v1 reports "unknown"
-//     honestly. Reliable provenance needs the roll-up integration's internal
-//     target state or automation trigger history; deferred.
-//   - Recent-action feed: v1 reads each roll-up automation's `last_triggered`
-//     (most-recent trigger only — HA keeps no per-automation history attribute),
-//     so the feed shows the latest trigger per automation with an "inferred"
-//     causal note. Full causal feed deferred.
+// INTEGRATION MODE (v0.18.0 / M5): when the companion integration
+// `uninus_greenhouse_rollup_causal` exposes its verdict / provenance /
+// causal-feed sensors, they are the source for the card's causal surfaces
+// (verdict banner, per-side reasons, provenance badges, recent-action feed)
+// — the integration is the parity anchor of this card's model.js. The
+// card's own computation stays as (a) per-roll-up fallback when no
+// integration sensor matches and (b) the dual-run comparison that detects
+// drift between the two implementations (see attachIntegration). Without
+// the integration the card keeps its v1 best-effort behavior: provenance
+// "unknown" (無法推定) and a feed inferred from automation `last_triggered`
+// (flagged 推定). Detection is by attribute fingerprint — no config needed.
 
 export const SIDES = Object.freeze(["北", "東", "南", "西"]);
 
@@ -478,7 +481,13 @@ export function resolveRollup(hass, rawConfig) {
   }
   if (snapshotMax) snapshot = fmtLocalStamp(snapshotMax);
 
-  return { cfg, level: cfg.level, north_dir: cfg.north_dir, wind: { ms: windMs, dirText: windDirText, dir: windDir }, rain: { text: rainText, raining, boolOn: rainBool === "on", mismatch: rainMismatch }, out: { t: outT, h: outH }, zones, th, covers, rollups, auto, feed, snapshot };
+  const vm = { cfg, level: cfg.level, north_dir: cfg.north_dir, wind: { ms: windMs, dirText: windDirText, dir: windDir }, rain: { text: rainText, raining, boolOn: rainBool === "on", mismatch: rainMismatch }, out: { t: outT, h: outH }, zones, th, covers, rollups, auto, feed, snapshot };
+  // M5: when the companion integration's sensors are present they become the
+  // source for verdict/provenance/feed (per roll-up, self-computed fallback
+  // otherwise). The self-computed pass always ran above, so the dual-run
+  // comparison can detect drift between card and integration.
+  attachIntegration(vm, states);
+  return vm;
 }
 
 // ---- pure domain logic over the view model (unit-testable) ----
@@ -621,4 +630,231 @@ export function computeVerdict(level, vm) {
   // must NOT hard-block (that would assert a closure the automation can't confirm).
   const hardBlock = (raining && wind.length) || (wind.length && vm.th.s1Wind !== null && vm.wind.ms !== null && !exempt) || fullClose || (range && s2Low !== null && range.all.every((t) => t < s2Low));
   return mk(pills, hardBlock ? "blocked" : "partial", hardBlock ? "開啟受阻" : "部分受限");
+}
+
+// ---- M5: integration source layer (v0.18.0) ----
+//
+// The companion integration `uninus_greenhouse_rollup_causal` exposes verdict
+// sensors (per roll-up), provenance sensors (per roll-up) and a causal-feed
+// sensor (per entry). When present they become the card's source for the
+// causal surfaces; the domain functions above stay untouched, so the parity
+// contract with the integration's logic.py is unaffected — this layer only
+// READS the integration's outputs and compares them against the self-computed
+// pass (dual-run drift detection).
+//
+// Detection is by attribute fingerprint (no config, no entity registry):
+//   verdict sensor    pills[] + gates[] + head + level
+//                     (+ cover/side/order since integration v0.3.2)
+//   provenance sensor cover + recent[] + record_count
+//   feed sensor       feed[] + stats + covers[]
+
+const STATE_TXT = Object.freeze({
+  open: "開啟",
+  closed: "關閉",
+  opening: "開啟中",
+  closing: "關閉中",
+  unavailable: "無法使用",
+  unknown: "未知",
+});
+
+function stateTxt(s) {
+  return STATE_TXT[s] || (typeof s === "string" && s ? s : "?");
+}
+
+// Scan hass states for the integration's sensors, bucketed by fingerprint.
+// Order matters: verdict first (its attrs are the most distinctive), then
+// provenance, then feed — the branches are mutually exclusive in practice.
+export function detectIntegration(states) {
+  const verdicts = [];
+  const provs = [];
+  const feeds = [];
+  for (const eid of Object.keys(states || {})) {
+    if (!eid.startsWith("sensor.")) continue;
+    const s = states[eid];
+    const a = s && s.attributes;
+    if (!a || typeof a !== "object") continue;
+    if (
+      Array.isArray(a.pills) &&
+      Array.isArray(a.gates) &&
+      a.head !== undefined &&
+      a.level !== undefined
+    ) {
+      verdicts.push({ id: eid, st: typeof s.state === "string" ? s.state : "", a });
+    } else if (a.cover !== undefined && Array.isArray(a.recent) && a.record_count !== undefined) {
+      provs.push({ id: eid, a });
+    } else if (Array.isArray(a.feed) && a.stats && Array.isArray(a.covers)) {
+      feeds.push({ id: eid, a });
+    }
+  }
+  return { verdicts, provs, feeds };
+}
+
+// Match one card roll-up to its integration verdict sensor. Primary key: the
+// cover entity (integration v0.3.2+ exposes `cover`); pre-v0.3.2 sensors fall
+// back to side+level (verdicts are per-level, so identical within an entry).
+// `order` breaks ties on shared covers / split faces.
+export function matchVerdict(rollup, verdicts) {
+  if (!rollup || !verdicts || !verdicts.length) return null;
+  let cands = rollup.id ? verdicts.filter((v) => v.a.cover === rollup.id) : [];
+  if (!cands.length) {
+    cands = verdicts.filter((v) => v.a.side === rollup.side && v.a.level === rollup.level);
+  }
+  if (!cands.length) return null;
+  if (cands.length > 1 && rollup.order != null) {
+    const byOrder = cands.filter((v) => v.a.order === rollup.order);
+    if (byOrder.length) cands = byOrder;
+  }
+  const v = cands[0];
+  return {
+    st: v.st,
+    head: v.a.head,
+    sub: v.a.sub,
+    pills: Array.isArray(v.a.pills) ? v.a.pills : [],
+    reasons: Array.isArray(v.a.reasons) ? v.a.reasons : null,
+    gates: Array.isArray(v.a.gates) ? v.a.gates : null,
+    id: v.id,
+  };
+}
+
+// Match one card roll-up to its integration provenance sensor (keyed by
+// cover+side+level, cover-only fallback).
+export function matchProvenance(rollup, provs) {
+  if (!rollup || !rollup.id || !provs || !provs.length) return null;
+  let p =
+    provs.find((x) => x.a.cover === rollup.id && x.a.side === rollup.side && x.a.level === rollup.level) ||
+    provs.find((x) => x.a.cover === rollup.id);
+  if (!p) return null;
+  return {
+    id: p.id,
+    last: p.a.last_action && typeof p.a.last_action === "object" ? p.a.last_action : null,
+    recent: Array.isArray(p.a.recent) ? p.a.recent : [],
+    count: Number.isFinite(Number(p.a.record_count)) ? Number(p.a.record_count) : 0,
+  };
+}
+
+// One persisted causal record → a card feed item (same {t, a, n, inf} shape
+// the v1 inferred feed produces, but inf=false: these are recorded facts).
+export function factFeedItem(rec) {
+  if (!rec || typeof rec !== "object") return null;
+  const a =
+    rec.actor === "automation"
+      ? rec.automation_name || rec.automation || "自動化"
+      : rec.actor === "manual"
+        ? "手動"
+        : "不明";
+  const n =
+    `${rec.summary || a} · ${stateTxt(rec.from_state)}→${stateTxt(rec.to_state)}` +
+    (rec.position != null && rec.position !== "" ? ` · ${rec.position}%` : "");
+  return { t: fmtLocalTime(rec.ts), a, n, inf: false, ts: typeof rec.ts === "string" ? rec.ts : "" };
+}
+
+// The provenance sensor's last record → {prov, provNote} for a roll-up.
+// join != "none" means the actor was attributed (automation/manual) = fact;
+// join == "none" stays honestly unknown (no mis-attribution).
+export function provFromRecord(rec) {
+  if (!rec || typeof rec !== "object") return null;
+  const fact = !!rec.join && rec.join !== "none";
+  const when = fmtLocalTime(rec.ts);
+  const trans =
+    `${stateTxt(rec.from_state)}→${stateTxt(rec.to_state)}` +
+    (rec.position != null && rec.position !== "" ? ` · ${rec.position}%` : "");
+  const who = rec.actor === "automation" && rec.automation_name ? `（${rec.automation_name}）` : "";
+  return {
+    prov: fact ? "fact" : "unknown",
+    note:
+      `${rec.summary || "不明"}${who} · ${when} · ${trans}` +
+      (fact ? "" : "（無可歸屬 context）"),
+  };
+}
+
+// Dual-run comparison: self-computed verdict vs the integration's. Compares
+// st/head/sub (sub = the joined pills, so it covers pill content too).
+// reasons text is NOT compared — zone labels legitimately differ between the
+// card config and the integration entry.
+export function compareVerdicts(selfV, integrationV) {
+  const out = [];
+  if (!selfV || !integrationV) return out;
+  for (const f of ["st", "head", "sub"]) {
+    if (selfV[f] !== integrationV[f]) out.push({ field: f, self: selfV[f], integration: integrationV[f] });
+  }
+  return out;
+}
+
+// Attach the integration layer to a resolved view model (mutates rollups'
+// prov/provNote and feed; adds vm.integrated). Always produces a uniform
+// vm.integrated shape so renderers need no null dances:
+//   verdictsByLevel {up, down} — first matched verdict per level (banner)
+//   byRollup {key: {verdict?, prov?}} — per-roll-up sources (tip/detail)
+//   feed / feedEntity — fact feed when a feed sensor watches any of our covers
+//   mismatches — dual-run drift entries (card logs them, deduplicated)
+export function attachIntegration(vm, states) {
+  const integ = detectIntegration(states || {});
+  const byRollup = {};
+  const verdictsByLevel = { up: null, down: null };
+  const mine = new Set((vm.rollups || []).map((r) => r.id).filter(Boolean));
+
+  for (const r of vm.rollups || []) {
+    const iv = matchVerdict(r, integ.verdicts);
+    const pv = matchProvenance(r, integ.provs);
+    if (!iv && !pv) continue; // no integration source → stays on the self path
+    const slot = byRollup[r.key] || (byRollup[r.key] = {});
+    if (iv) {
+      slot.verdict = iv;
+      if (!verdictsByLevel[r.level]) verdictsByLevel[r.level] = iv;
+    }
+    if (pv) {
+      slot.prov = pv;
+      const pf = provFromRecord(pv.last);
+      if (pf) {
+        r.prov = pf.prov;
+        r.provNote = pf.note;
+      } else {
+        // Connected but no records yet — honest "no records", not the v1
+        // "not wired" note.
+        r.prov = "unknown";
+        r.provNote = "溯源已接通·尚無記錄";
+      }
+    }
+  }
+
+  // Dual-run comparison per level (verdicts are per-level and identical
+  // within one entry — compare once per level against the first match).
+  const mismatches = [];
+  for (const lv of ["up", "down"]) {
+    const iv = verdictsByLevel[lv];
+    if (!iv) continue;
+    for (const m of compareVerdicts(computeVerdict(lv, vm), iv)) {
+      mismatches.push({ level: lv, entity: iv.id, ...m });
+    }
+  }
+
+  // Fact feed: the first feed sensor watching any of our covers replaces the
+  // best-effort inferred feed — even when empty (an empty fact feed is the
+  // truth, not missing data). Records carry their current side/level from the
+  // integration's enrichment; records for covers nobody watches anymore have
+  // no level and are dropped from the level feeds.
+  let feedSensor = null;
+  for (const f of integ.feeds) {
+    if (Array.isArray(f.a.covers) && f.a.covers.some((c) => mine.has(c))) {
+      feedSensor = f;
+      break;
+    }
+  }
+  let factFeed = null;
+  if (feedSensor) {
+    factFeed = { up: [], down: [] };
+    const recs = Array.isArray(feedSensor.a.feed) ? feedSensor.a.feed : [];
+    for (const rec of recs) {
+      const item = factFeedItem(rec);
+      if (!item) continue;
+      if (rec && (rec.level === "up" || rec.level === "down")) factFeed[rec.level].push(item);
+    }
+    const max = (vm.cfg && vm.cfg.feed_max) || 3;
+    factFeed.up = factFeed.up.slice(0, max);
+    factFeed.down = factFeed.down.slice(0, max);
+    vm.feed = factFeed;
+  }
+
+  vm.integrated = { verdictsByLevel, byRollup, feed: factFeed, feedEntity: feedSensor ? feedSensor.id : null, mismatches };
+  return vm.integrated;
 }

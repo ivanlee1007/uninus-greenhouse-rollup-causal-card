@@ -124,7 +124,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     EDIT_STATE.locked = false;
     EDIT_STATE.feedOpen = false;
     EDIT_STATE.rulesOpen = false;
-    EDIT_STATE.selSide = null;
+    EDIT_STATE.selRollup = null;
     if (this._onLayout) {
       document.removeEventListener("uninus-rollup-layout", this._onLayout);
       this._onLayout = null;
@@ -316,6 +316,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     hoverHint.className = "hint";
     hoverHint.textContent = "二擇一：選 hover 時以浮層顯示原因（不顯示下方說明框）；選下方說明框時以點擊開啟（不使用 hover）。";
     basic.appendChild(hoverHint);
+    basic.appendChild(this._bool("顯示規則說明", c.show_rules !== false, (v) => this._fire({ show_rules: v })));
     return basic;
   }
 
@@ -365,11 +366,16 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
   _secZones() {
     const zs = this._section("感測站（溫溼度·光照）");
     const list = this._effZones();
-    const usingDefaults = !(Array.isArray(this._config.zones) && this._config.zones.length);
-    if (usingDefaults) {
+    const zonesArr = Array.isArray(this._config.zones);
+    if (!zonesArr) {
       const h = document.createElement("div");
       h.className = "hint";
       h.textContent = "目前使用預設靜安 3 站；新增或編輯任一欄位後，預設站會轉為可編輯的自訂感測站。";
+      zs.appendChild(h);
+    } else if (this._config.zones.length === 0) {
+      const h = document.createElement("div");
+      h.className = "hint";
+      h.textContent = "尚未設定感測站——卡片不會顯示溫溼度胶囊；點「新增感測站」加入。";
       zs.appendChild(h);
     }
     const addBtn = document.createElement("button");
@@ -408,7 +414,9 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
   // 靜安 defaults as editable copies. Never mutates DEFAULT_CONFIG (frozen).
   _effZones() {
     const uz = Array.isArray(this._config.zones) ? this._config.zones.filter((z) => z && typeof z === "object") : [];
-    if (uz.length) {
+    // An explicit `zones` array is the source of truth — even when EMPTY (zero
+    // stations). Only fall back to the 靜安 defaults when `zones` is absent.
+    if (Array.isArray(this._config.zones)) {
       return uz.map((z) => ({
         key: z.key || "",
         label: z.label || "",

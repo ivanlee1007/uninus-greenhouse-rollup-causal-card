@@ -31,6 +31,7 @@ const GH = { x: 150, y: 100, w: 460, h: 330 };
 // the zone chip's temp PILL masks its row overlap; bare text rows don't.
 const OUT_W = 120, OUT_H = 40;
 const ST = 9;
+const ZONE_CHIP_H = 36; // sensor-station chip height (SVG units) — chip rect, drag fallback, position clamp
 // Wind arrow placed on the windward side (8 positions), pointing inward (the
 // direction the wind blows toward). h=arrowhead tip (near greenhouse), t=tail (outer).
 const WIND_ARROWS = {
@@ -152,11 +153,26 @@ function glowBandsC(G) {
   };
 }
 
-const RULES_TEXT = {
-  up: "下雨→<b>關閉全部上捲揚</b>（條件1）\n沒下雨且區溫＜20°C→<b>關閉</b>對應側（條件2）\n沒下雨且風速＞5 m/s→<b>關閉</b>迎風面（條件3）\n環控值超標＋沒下雨＋風＜5＋溫＞20→<b>開啟</b>（位置＜50% 才開）",
-  down: "下雨→<b>關閉</b>迎風側（風＞10 全閉／≤10 半閉；條件1）\n沒下雨且區溫＜27→全閉、＜25→半閉（條件2）\n沒下雨且風＞10→全閉迎風、＞7→半閉（條件3）\n環控值超標＋沒下雨＋風向守衛過＋溫＞25/27→第1段<b>全開</b>／第2段<b>半開</b>",
-};
-RULES_TEXT.both = "【上捲揚】\n" + RULES_TEXT.up + "\n\n【下捲揚】\n" + RULES_TEXT.down;
+// Build the rules reference from the CURRENTLY CONFIGURED thresholds so the drawer
+// never shows stale hardcoded numbers after the user changes them. A null threshold
+// renders as "—" (unknown) instead of a wrong fixed value.
+function rulesText(level, vm) {
+  const t = (vm && vm.th) || {};
+  const n = (v) => (v == null ? "—" : v);
+  const up =
+    "下雨→<b>關閉全部上捲揚</b>（條件1）\n" +
+    `沒下雨且區溫＜${n(t.upLow)}°C→<b>關閉</b>對應側（條件2）\n` +
+    `沒下雨且風速＞${n(t.upWind)} m/s→<b>關閉</b>迎風面（條件3）\n` +
+    `環控值超標＋沒下雨＋風＜${n(t.upWind)}＋溫＞${n(t.upLow)}→<b>開啟</b>（位置＜50% 才開）`;
+  const down =
+    `下雨→<b>關閉</b>迎風側（風＞${n(t.s2Wind)} 全閉／≤${n(t.s2Wind)} 半閉；條件1）\n` +
+    `沒下雨且區溫＜${n(t.s2Low)}→全閉、＜${n(t.s1Low)}→半閉（條件2）\n` +
+    `沒下雨且風＞${n(t.s2Wind)}→全閉迎風、＞${n(t.s1Wind)}→半閉（條件3）\n` +
+    `環控值超標＋沒下雨＋風向守衛過＋溫＞${n(t.s1Low)}/${n(t.s2Low)}→第1段<b>全開</b>／第2段<b>半開</b>`;
+  if (level === "up") return up;
+  if (level === "down") return down;
+  return "【上捲揚】\n" + up + "\n\n【下捲揚】\n" + down;
+}
 
 const STYLES = `
   .causal-card{
@@ -205,6 +221,8 @@ const STYLES = `
   .vpill.p-windward b{color:var(--amber)}
   .vpill.p-rain{background:color-mix(in srgb,#3d94ad 13%,var(--card-bg));border-color:color-mix(in srgb,#3d94ad 36%,var(--card-bg))}
   .vpill.p-rain b{color:color-mix(in srgb,#3d94ad 85%,var(--text))}
+  .vpill.p-na{background:color-mix(in srgb,var(--text) 7%,var(--card-bg));border-color:color-mix(in srgb,var(--text) 18%,var(--card-bg));color:var(--sec)}
+  .vpill.p-na b{color:var(--sec)}
   .verdict .v-tag{font-size:calc(var(--fs)*0.58);font-weight:800;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,currentColor 16%,transparent)}
 
   .plan-scroll{overflow-x:auto;margin-bottom:8px}
@@ -257,7 +275,6 @@ const STYLES = `
   .side-tip .tip-st{font-size:10px;font-weight:600;color:var(--sec)}
   .side-tip .tip-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
   .side-tip .chip{font-size:10px;padding:2px 7px}
-  .side-tip .tip-sep{height:1px;background:var(--divider);margin:7px 0}
   .side-tip .tip-prov{margin-top:7px;padding-top:6px;border-top:1px solid var(--divider);font-size:10px;color:var(--sec)}
   .side-tip .tip-prov b{color:var(--text)}
   .inf-badge{font-size:calc(var(--fs)*0.55);font-weight:800;padding:1.5px 7px;border-radius:999px;background:color-mix(in srgb,var(--primary) 14%,transparent);color:var(--primary)}
@@ -298,7 +315,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     super();
     this._config = normalizeConfig({});
     this._hass = null;
-    this._selSide = null;
+    this._selRollup = null;
     this._hoverRollup = null;
     this._vm = null;
     this._editMode = EDIT_STATE.mode; // resume editor mode across preview re-creation
@@ -314,7 +331,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
 
   setConfig(config) {
     this._config = normalizeConfig(config);
-    // _selSide is deliberately NOT reset here: the selected side is view state,
+    // _selRollup is deliberately NOT reset here: the selected roll-up is view state,
     // preserved across config changes and resumed from EDIT_STATE on editor
     // preview re-creation (see _render). Resetting it would clear the selection.
     this._render();
@@ -365,9 +382,11 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     }
   }
   _resolveThemeClass() {
+    // Only an explicit dark class is needed: the base .causal-card styles ARE the
+    // light theme, so the old "theme-light" class was a no-op (removed as redundant).
     if (this._config.theme === "dark") return "theme-dark";
-    if (this._config.theme === "light") return "theme-light";
-    return this._haDark() ? "theme-dark" : "theme-light";
+    if (this._config.theme === "light") return "";
+    return this._haDark() ? "theme-dark" : "";
   }
 
   // True when this card is rendered inside the Lovelace card-editor dialog (not
@@ -431,7 +450,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       // clobber the resumed state.
       this._feedOpen = EDIT_STATE.feedOpen;
       this._rulesOpen = EDIT_STATE.rulesOpen;
-      this._selSide = EDIT_STATE.selSide;
+      this._selRollup = EDIT_STATE.selRollup;
       this._restored = true;
     } else {
       // Preserve transient drawer open/closed state before innerHTML is rebuilt.
@@ -447,7 +466,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     if (inEditor) {
       EDIT_STATE.feedOpen = this._feedOpen;
       EDIT_STATE.rulesOpen = this._rulesOpen;
-      EDIT_STATE.selSide = this._selSide;
+      EDIT_STATE.selRollup = this._selRollup;
     }
     const vm = resolveRollup(this._hass, this._config);
     this._vm = vm;
@@ -495,10 +514,9 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._cardEl.querySelectorAll("[data-side]").forEach((g) => {
       const hit = g.querySelector(".strip-hit");
       if (!hit) return;
-      const side = g.dataset.side;
       const rollupKey = g.dataset.rollup;
       const act = () => {
-        this._selSide = this._selSide === side ? null : side;
+        this._selRollup = this._selRollup === rollupKey ? null : rollupKey;
         this._render();
       };
       hit.addEventListener("click", act);
@@ -570,7 +588,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const ox = rect ? +rect.getAttribute("x") : 0;
     const oy = rect ? +rect.getAttribute("y") : 0;
     const cw = rect ? +rect.getAttribute("width") : 140;
-    const chh = rect ? +rect.getAttribute("height") : 36;
+    const chh = rect ? +rect.getAttribute("height") : ZONE_CHIP_H;
     const start = toSvg(e.clientX, e.clientY);
     // Listeners on document (not the chip): robust even if the pointer leaves the
     // chip, and guaranteed to fire so _dragging is always cleared on release.
@@ -775,7 +793,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   _zonePos(z, i, anchors, G, cw) {
     if (z.px != null && z.py != null) {
       const clampX = Math.max(0, (G.w - cw) / G.w);
-      const clampY = Math.max(0, (G.h - 36) / G.h);
+      const clampY = Math.max(0, (G.h - ZONE_CHIP_H) / G.h);
       const px = Math.max(0, Math.min(clampX, z.px));
       const py = Math.max(0, Math.min(clampY, z.py));
       return [G.x + px * G.w, G.y + py * G.h];
@@ -817,12 +835,15 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   }
 
   _zoneChip(vm, level, x, y, w, z, i) {
-    const gateOk = level === "both" ? null : level === "up" ? (z.t !== null && vm.th.upLow !== null && z.t >= vm.th.upLow) : (z.t !== null && vm.th.s1Low !== null && z.t >= vm.th.s1Low);
+    // null (→ neutral gray pill) whenever the gate can't be judged: "both" level,
+    // no reading, or the threshold isn't set. Only a real comparison yields green/red.
+    const thv = level === "up" ? vm.th.upLow : vm.th.s1Low;
+    const gateOk = level === "both" || z.t === null || thv === null ? null : z.t >= thv;
     const col = gateOk === null ? "var(--sec)" : gateOk ? "var(--green)" : "var(--red)";
     // Illuminance (lux): neutral, value-only; shown top-right of the chip.
     const lux = this._luxText(z);
     return (
-      '<g' + (i == null ? "" : ' data-zone="' + i + '"') + '><rect class="zone-chip" x="' + x + '" y="' + y + '" width="' + w + '" height="36" rx="8"/>' +
+      '<g' + (i == null ? "" : ' data-zone="' + i + '"') + '><rect class="zone-chip" x="' + x + '" y="' + y + '" width="' + w + '" height="' + ZONE_CHIP_H + '" rx="8"/>' +
       '<text class="zone-t" x="' + (x + 9) + '" y="' + (y + 15) + '">' + esc(z.label) + "</text>" +
       (lux ? '<text class="zone-v" x="' + (x + w - 7) + '" y="' + (y + 15) + '" text-anchor="end" fill="var(--sec)" style="font-size:10.5px">' + lux + "</text>" : "") +
       '<rect x="' + (x + 7) + '" y="' + (y + 18) + '" width="44" height="15" rx="7.5" fill="' + col + '"/>' +
@@ -991,10 +1012,10 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // strips — each edge draws the side north_dir assigns to it (geometry fixed;
     // ghost labels omitted to free interior space)
     const sx = G.x + 30, swd = G.w - 60;
-    // Wind-arrow text avoidance (v0.15.0), compact edition: N/S wind anchors the
-    // outer strip's label END 25px left of the arrow axis (241 = 266−25). E/W
-    // needs no shift — compact keeps the name at the strip top and the arrow
-    // runs at mid-height, so they never meet.
+    // Wind-arrow text avoidance, compact edition: N/S wind anchors the outer strip's
+    // label END 25px left of the arrow axis (241 = 266−25). E/W wind lifts the
+    // stacked label 56px clear of the horizontal arrow (v0.15.5: compact E/W now
+    // matches the wide layout's full name/pos/prov stack, so it shifts like the wide one).
     const effC = windEffKey(vm.wind.dir, phi);
     p.push(this._hStrip(vm, "up", topS, sx, G.y - 18, swd, upSolid, "above", true, effC === "北" ? 241 : null));
     p.push(this._hStrip(vm, "down", topS, sx, G.y + 6, swd, downSolid, "below", true));
@@ -1095,27 +1116,25 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // 二擇一 (v0.16.2): hover mode shows the reasons via the floating tip and
     // suppresses the bottom box; the detail box is only enabled in non-hover mode.
     if (this._config.hover_reasons !== false) return "";
-    if (!this._selSide) return "";
-    const block = (lv) => {
-      const c = vm.covers[lv][this._selSide];
-      if (!c) return "";
-      const gs = sideReasons(lv, this._selSide, vm);
-      const provChip = c.prov === "inferred" ? '<span class="inf-badge">推定</span>' : c.prov === "fact" ? '<span class="fact-badge">事實</span>' : "";
-      const stateChip = c.state === "open" ? '<span class="chip ok">已開啟</span>' : c.state === "closed" ? '<span class="chip">已關閉</span>' : '<span class="chip">' + esc(c.state) + "</span>";
-      const tag = level === "both" ? '<span class="chip">' + (lv === "up" ? "上捲揚" : "下捲揚") + "</span>" : "";
-      return (
-        '<div class="d-head"><span class="d-name">' + esc(c.name) + "捲揚</span>" + tag + stateChip +
-        '<span class="chip">' + (c.pos === null ? "—" : c.pos + "%") + " · 估算</span>" +
-        (c.changed ? '<span class="chip">狀態變更 ' + esc(c.changed) + "</span>" : "") + provChip + "</div>" +
-        '<div class="d-body">此側開啟閘門：</div><div class="chips">' +
-        gs.map((g) => '<span class="chip ' + g.cls + '">' + (g.cls === "ok" ? "✓" : g.cls === "no" ? "✗" : "⚠") + " " + esc(g.k) + " " + esc(g.txt) + "</span>").join("") + "</div>" +
-        '<div class="d-body">最後動作：<b>無法推定</b> — ' + esc(c.provNote) + "</div>"
-      );
-    };
-    const inner = level === "both"
-      ? [block("up"), block("down")].filter(Boolean).join('<div class="d-sep"></div>')
-      : block(level);
-    return inner ? '<div class="detail show">' + inner + "</div>" : "";
+    // _selRollup is a ROLL-UP key (not a face): a split face has several roll-ups and
+    // the box must describe the one the user actually clicked (same per-roll-up basis
+    // as the hover tip). Previously this read vm.covers[side] = the FIRST roll-up, so
+    // clicking 東2 on a split east face showed 東1.
+    if (!this._selRollup) return "";
+    const c = (vm.rollups || []).find((x) => x.key === this._selRollup);
+    if (!c) return "";
+    const gs = sideReasons(c.level, c.side, vm);
+    const provChip = c.prov === "inferred" ? '<span class="inf-badge">推定</span>' : c.prov === "fact" ? '<span class="fact-badge">事實</span>' : "";
+    const stateChip = c.state === "open" ? '<span class="chip ok">已開啟</span>' : c.state === "closed" ? '<span class="chip">已關閉</span>' : '<span class="chip">' + esc(c.state) + "</span>";
+    const tag = level === "both" ? '<span class="chip">' + (c.level === "up" ? "上捲揚" : "下捲揚") + "</span>" : "";
+    const inner =
+      '<div class="d-head"><span class="d-name">' + esc(c.name) + "捲揚</span>" + tag + stateChip +
+      '<span class="chip">' + (c.pos === null ? "—" : c.pos + "%") + " · 估算</span>" +
+      (c.changed ? '<span class="chip">狀態變更 ' + esc(c.changed) + "</span>" : "") + provChip + "</div>" +
+      '<div class="d-body">此側開啟閘門：</div><div class="chips">' +
+      gs.map((g) => '<span class="chip ' + g.cls + '">' + (g.cls === "ok" ? "✓" : g.cls === "no" ? "✗" : "⚠") + " " + esc(g.k) + " " + esc(g.txt) + "</span>").join("") + "</div>" +
+      '<div class="d-body">最後動作：<b>無法推定</b> — ' + esc(c.provNote) + "</div>";
+    return '<div class="detail show">' + inner + "</div>";
   }
 
   _showSideTip(rollupKey, hitEl) {
@@ -1124,9 +1143,11 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     if (!tip) return;
     // The hovered segment is ONE roll-up (a face can be split into several); resolve
     // its side from the roll-up list so the tip opens on the correct inner side.
+    const html = this._sideTipHTML(rollupKey);
+    if (!html) { this._hideSideTip(); return; } // stale/unknown roll-up → never an empty box
     const rollup = ((this._vm && this._vm.rollups) || []).find((x) => x.key === rollupKey);
     const side = rollup ? rollup.side : "北";
-    tip.innerHTML = this._sideTipHTML(rollupKey);
+    tip.innerHTML = html;
     tip.classList.add("show");
     const cardRect = this._cardEl.getBoundingClientRect();
     const r = hitEl.getBoundingClientRect();
@@ -1166,7 +1187,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       '<span class="tip-pos">' + (c.pos === null ? "—" : c.pos + "%") + "</span>" +
       '<span class="tip-st">' + (c.state === "open" ? "已開啟" : c.state === "closed" ? "已關閉" : esc(c.state)) + "</span></div>" +
       '<div class="tip-chips">' + chips + "</div></div>" +
-      '<div class="tip-prov">溯源 <b>' + provTxt + "</b>・點擊看完整因果</div>";
+      '<div class="tip-prov">溯源 <b>' + provTxt + "</b></div>";
   }
 
   _feed(vm, level) {
@@ -1185,6 +1206,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   }
 
   _rules(level) {
-    return "<details data-drawer=\"rules\"" + (this._rulesOpen ? " open" : "") + '><summary>規則</summary><div class="more">' + RULES_TEXT[level] + "</div></details>";
+    return "<details data-drawer=\"rules\"" + (this._rulesOpen ? " open" : "") + '><summary>規則</summary><div class="more">' + rulesText(level, this._vm) + "</div></details>";
   }
 }

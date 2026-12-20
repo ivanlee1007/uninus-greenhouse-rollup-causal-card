@@ -26,7 +26,7 @@ export const SIDES = Object.freeze(["北", "東", "南", "西"]);
 // resume the same state. The editor resets this when the dialog closes (its
 // disconnectedCallback). Deliberately NOT part of the saved card config — it is
 // transient session state, and dashboard cards never read or write it.
-export const EDIT_STATE = { mode: false, locked: false, feedOpen: false, rulesOpen: false, selSide: null };
+export const EDIT_STATE = { mode: false, locked: false, feedOpen: false, rulesOpen: false, selRollup: null };
 
 // Opening guard per side (which wind directions put a side "into the wind").
 export const TRIOS = Object.freeze({
@@ -110,7 +110,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   gh_title: "", // 溫室中央標題；空＝預設「溫室（俯視示意）」
   gh_legend: "", // 溫室中央圖例（第二行）；空＝預設（依層級）
   theme: "auto",
-  level: "up", // 'up' | 'down' — one instance per level (two on the dashboard)
+  level: "up", // 'up' | 'down' | 'both' — one instance per level, or a combined both-levels card
   north_dir: "up", // 'up'|'right'|'down'|'left' — 北側畫在畫面哪條邊（純視覺；判定不變）
   open_color: "", // 全開啟（捲揚條填充）顏色；空＝依主題預設（淺綠）
   close_color: "", // 全關閉（捲揚條底軌）顏色；空＝依主題預設（深灰藍）
@@ -177,7 +177,10 @@ export const DEFAULT_CONFIG = Object.freeze({
 // temp/humd/lux entity ids (blank = unbound) and an optional list of roll-up sides.
 function resolveZones(c) {
   const userZones = Array.isArray(c.zones) ? c.zones.filter((z) => z && typeof z === "object") : [];
-  if (userZones.length) {
+  // An explicit `zones` array is the source of truth — even when EMPTY (the user
+  // deleted every station → zero stations, not the built-in defaults). Only fall
+  // back to the 靜安 defaults when `zones` is absent / not an array.
+  if (Array.isArray(c.zones)) {
     return userZones.map((uz, i) => {
       const px = uz.px == null || uz.px === "" ? null : Number(uz.px);
       const py = uz.py == null || uz.py === "" ? null : Number(uz.py);
@@ -497,26 +500,32 @@ export function sideGates(level, side, vm) {
   const z = zoneOfSide(vm, side);
   const zt = z && z.t !== null ? z.t : null;
   const out = [];
+  // Temperature gate. ok=null (→ neutral chip) when it CANNOT be evaluated — no
+  // station bound to this side, no reading, or the threshold isn't set — instead
+  // of asserting pass/fail on missing data.
+  const tempGate = (k, low) => {
+    if (!z) return { k, ok: null, txt: "無感測站" };
+    if (zt === null) return { k, ok: null, txt: `${z.label} 無溫度數據` };
+    if (low === null) return { k, ok: null, txt: `${z.label} ${zt}°C・閾值未設定` };
+    return { k, ok: zt >= low, txt: `${z.label} ${zt}${zt >= low ? "≥" : "＜"}${low}°C` };
+  };
   if (level === "up") {
-    const low = vm.th.upLow;
-    out.push({
-      k: "溫度閘門",
-      ok: zt !== null && low !== null && zt >= low,
-      txt: z ? `${z.label} ${zt === null ? "—" : zt}${zt !== null && low !== null && zt >= low ? "≥" : "＜"}${low === null ? "—" : low}°C` : "—",
-    });
+    out.push(tempGate("溫度閘門", vm.th.upLow));
   } else {
     const inTrio = (TRIOS[side] || []).includes(vm.wind.dir);
     const exempt = vm.wind.ms !== null && vm.th.s1Wind !== null && vm.wind.ms < vm.th.s1Wind;
-    out.push({
-      k: "風向守衛",
-      ok: !inTrio || exempt,
-      warn: inTrio && exempt,
-      txt: inTrio ? (exempt ? `${vm.wind.dir}風∈trio·豁免` : `${vm.wind.dir}風·阻擋`) : "非迎風",
-    });
-    const s1 = vm.th.s1Low;
-    const s2 = vm.th.s2Low;
-    out.push({ k: "s1 閘門", ok: zt !== null && s1 !== null && zt >= s1, txt: `${zt === null ? "—" : zt}${zt !== null && s1 !== null && zt >= s1 ? "≥" : "＜"}${s1 === null ? "—" : s1}` });
-    out.push({ k: "s2 閘門", ok: zt !== null && s2 !== null && zt >= s2, txt: `${zt === null ? "—" : zt}${zt !== null && s2 !== null && zt >= s2 ? "≥" : "＜"}${s2 === null ? "—" : s2}` });
+    // Wind-direction guard: neutral (ok=null) when windward but the exemption
+    // can't be judged (s1 wind threshold or wind speed missing) — don't claim
+    // 阻擋/豁免 without the data to decide it.
+    let gOk, gWarn = false, gTxt;
+    if (!inTrio) { gOk = true; gTxt = "非迎風"; }
+    else if (vm.th.s1Wind === null) { gOk = null; gTxt = `${vm.wind.dir}風∈trio・風速閾值未設定，豁免無法判定`; }
+    else if (vm.wind.ms === null) { gOk = null; gTxt = `${vm.wind.dir}風∈trio・無風速數據，豁免無法判定`; }
+    else if (exempt) { gOk = true; gWarn = true; gTxt = `${vm.wind.dir}風∈trio·豁免`; }
+    else { gOk = false; gTxt = `${vm.wind.dir}風·阻擋`; }
+    out.push({ k: "風向守衛", ok: gOk, warn: gWarn, txt: gTxt });
+    out.push(tempGate("s1 閘門", vm.th.s1Low));
+    out.push(tempGate("s2 閘門", vm.th.s2Low));
   }
   return out;
 }
@@ -532,21 +541,18 @@ export function sideReasons(level, side, vm) {
     const ww = windwardSides("up", vm).includes(side);
     const over = vm.wind.ms !== null && vm.th.upWind !== null && vm.wind.ms >= vm.th.upWind;
     if (ww) {
-      if (vm.th.upWind === null) {
-        out.push({ k: "迎風目標", cls: "wn", txt: `迎風${side}側・風速閾值未設定` });
-      } else {
-        out.push(over
-          ? { k: "強風關閉", cls: "no", txt: `迎風${side}側・風速 ${vm.wind.ms.toFixed(1)}≥${vm.th.upWind} 強制關閉` }
-          : { k: "迎風目標", cls: "wn", txt: `風速 ${vm.wind.ms === null ? "—" : vm.wind.ms.toFixed(1)}＜${vm.th.upWind} 未達關閉線` });
-      }
+      if (vm.th.upWind === null) out.push({ k: "迎風目標", cls: "wn", txt: `迎風${side}側・風速閾值未設定` });
+      else if (vm.wind.ms === null) out.push({ k: "迎風目標", cls: "wn", txt: `迎風${side}側・無風速數據` });
+      else if (over) out.push({ k: "強風關閉", cls: "no", txt: `迎風${side}側・風速 ${vm.wind.ms.toFixed(1)}≥${vm.th.upWind} 強制關閉` });
+      else out.push({ k: "迎風目標", cls: "wn", txt: `風速 ${vm.wind.ms.toFixed(1)}＜${vm.th.upWind} 未達關閉線` });
     } else {
       out.push({ k: "非迎風", cls: "ok", txt: "強風不強制關閉此側" });
     }
     const tg = sideGates("up", side, vm)[0];
-    if (tg) out.push({ k: tg.k, cls: tg.ok ? "ok" : "no", txt: tg.txt });
+    if (tg) out.push({ k: tg.k, cls: tg.ok === null ? "wn" : tg.ok ? "ok" : "no", txt: tg.txt });
     return out;
   }
-  return sideGates("down", side, vm).map((g) => ({ k: g.k, cls: g.ok ? (g.warn ? "wn" : "ok") : "no", txt: g.txt }));
+  return sideGates("down", side, vm).map((g) => ({ k: g.k, cls: g.ok === null ? "wn" : g.ok ? (g.warn ? "wn" : "ok") : "no", txt: g.txt }));
 }
 
 function zoneTempRange(vm) {
@@ -578,8 +584,8 @@ export function computeVerdict(level, vm) {
     else if (below.length) pills.push({ k: `${below.length} 區溫`, t: `低於開啟閘門 ${low}°C`, type: "temp" });
     if (!pills.length) return mk([
       { k: "", t: "沒下雨", type: "rain" },
-      { k: "風速", t: "未達關閉線", type: "wind" },
-      { k: "區溫", t: "達開啟閘門", type: "temp" },
+      vm.wind.ms === null ? { k: "風速", t: "無風速數據", type: "na" } : vm.th.upWind === null ? { k: "風速", t: "閾值未設定", type: "na" } : { k: "風速", t: "未達關閉線", type: "wind" },
+      !range ? { k: "區溫", t: "無感測數據", type: "na" } : low === null ? { k: "區溫", t: "閾值未設定", type: "na" } : { k: "區溫", t: "達開啟閘門", type: "temp" },
       windPill("強風關閉目標"),
     ], "ok", "可開啟");
     pills.push(windPill("強風關閉目標"));
@@ -590,8 +596,12 @@ export function computeVerdict(level, vm) {
   const exempt = vm.wind.ms !== null && vm.th.s1Wind !== null && vm.wind.ms < vm.th.s1Wind;
   const s2 = vm.th.s2Wind;
   const fullClose = vm.wind.ms !== null && s2 !== null && vm.wind.ms >= s2;
-  if (wind.length && !exempt) pills.push({ k: "風向守衛", t: `${windTxt} · 未豁免，阻擋該側開啟`, type: "wind" });
-  else if (wind.length && exempt) pills.push({ k: "風向守衛", t: `${windTxt} · 經風速豁免不阻擋`, type: "wind" });
+  if (wind.length) {
+    if (vm.th.s1Wind === null) pills.push({ k: "風向守衛", t: `${windTxt} · 風速閾值未設定，豁免無法判定`, type: "na" });
+    else if (vm.wind.ms === null) pills.push({ k: "風向守衛", t: `${windTxt} · 無風速數據，豁免無法判定`, type: "na" });
+    else if (!exempt) pills.push({ k: "風向守衛", t: `${windTxt} · 未豁免，阻擋該側開啟`, type: "wind" });
+    else pills.push({ k: "風向守衛", t: `${windTxt} · 經風速豁免不阻擋`, type: "wind" });
+  }
   if (raining && wind.length) pills.push({ k: "下雨", t: "雨閉系作用中（迎風側）", type: "rain" });
   if (fullClose) pills.push({ k: "風速", t: `${vm.wind.ms.toFixed(1)} ≥ s2 ${s2} m/s · 迎風側全閉`, type: "wind" });
   const s1Low = vm.th.s1Low;
@@ -604,9 +614,11 @@ export function computeVerdict(level, vm) {
   if (!pills.length) return mk([
     { k: "", t: "沒下雨", type: "rain" },
     { k: "風向守衛", t: "通過", type: "wind" },
-    { k: "區溫", t: "達閘門", type: "temp" },
+    !range ? { k: "區溫", t: "無感測數據", type: "na" } : s2Low === null ? { k: "區溫", t: "閾值未設定", type: "na" } : { k: "區溫", t: "達閘門", type: "temp" },
   ], "ok", "可開啟");
-  // blocked if any hard blocker (rain on windward, guard not exempt, full close, or all zones below)
-  const hardBlock = (raining && wind.length) || (wind.length && !exempt) || fullClose || (range && s2Low !== null && range.all.every((t) => t < s2Low));
+  // blocked if any hard blocker (rain on windward, guard not exempt, full close, or all zones below).
+  // A null s1 wind threshold / missing wind speed leaves the guard UNDECIDED — it
+  // must NOT hard-block (that would assert a closure the automation can't confirm).
+  const hardBlock = (raining && wind.length) || (wind.length && vm.th.s1Wind !== null && vm.wind.ms !== null && !exempt) || fullClose || (range && s2Low !== null && range.all.every((t) => t < s2Low));
   return mk(pills, hardBlock ? "blocked" : "partial", hardBlock ? "開啟受阻" : "部分受限");
 }

@@ -248,3 +248,47 @@ test("resolveRollup tolerates missing hass / missing entities", () => {
   const v = computeVerdict("up", vm);
   assert.ok(v.st === "blocked" || v.st === "partial" || v.st === "ok"); // no crash
 });
+
+test("computeVerdict: up ok with UNSET wind threshold → 閾值未設定 (na), never 未達關閉線", () => {
+  const states = fakeStates();
+  states["sensor.uss_6490_z9s1_ws_wind_s_s_1"].state = "3.0";
+  states["sensor.uss_5320_z1s1_air4_temp_s_1"].state = "22";
+  states["sensor.uss_5320_z3s1_air4_temp_s_1"].state = "23";
+  states["sensor.uss_5320_z4s1_air4_temp_s_1"].state = "24";
+  delete states["input_number.up_lift_wind_th"]; // upWind → null
+  const vm = resolveRollup({ states }, {});
+  assert.equal(vm.th.upWind, null);
+  const v = computeVerdict("up", vm);
+  assert.equal(v.st, "ok");
+  assert.ok(v.pills.some((x) => x.t === "閾值未設定" && x.type === "na"), "wind pill must be 閾值未設定/na");
+  assert.ok(!v.sub.includes("未達關閉線"), "must not assert 未達關閉線 without a threshold");
+});
+
+test("sideGates: UNSET temperature threshold → ok=null (undecidable), txt 閾值未設定", () => {
+  const states = fakeStates();
+  delete states["input_number.up_lift_low_temp_th"]; // upLow → null
+  const vm = resolveRollup({ states }, {});
+  assert.equal(vm.th.upLow, null);
+  const g = sideGates("up", "東", vm)[0];
+  assert.equal(g.k, "溫度閘門");
+  assert.equal(g.ok, null); // undecidable → neutral chip, not a false "fail"
+  assert.ok(g.txt.includes("閾值未設定"), "txt should say 閾值未設定");
+});
+
+test("computeVerdict: down windward + UNSET s1 wind threshold → guard na, NOT hard-blocked by the guard", () => {
+  const states = fakeStates();
+  states["sensor.uss_5320_z1s1_air4_temp_s_1"].state = "28"; // warm: temp must not block
+  states["sensor.uss_5320_z3s1_air4_temp_s_1"].state = "29";
+  states["sensor.uss_5320_z4s1_air4_temp_s_1"].state = "30";
+  delete states["input_number.down_lift_s1_wind_th"]; // s1Wind → null
+  const vm = resolveRollup({ states }, {});
+  assert.equal(vm.th.s1Wind, null);
+  const v = computeVerdict("down", vm);
+  assert.ok(v.pills.some((x) => x.k === "風向守衛" && x.type === "na"), "guard must be na/undecidable");
+  assert.notEqual(v.st, "blocked", "an undecidable guard must not hard-block");
+});
+
+test("normalizeConfig: explicit EMPTY zones array → zero stations; absent zones → defaults", () => {
+  assert.equal(normalizeConfig({ zones: [] }).zones.length, 0); // explicit empty honored
+  assert.equal(normalizeConfig({}).zones.length, 3); // absent → 靜安 defaults
+});

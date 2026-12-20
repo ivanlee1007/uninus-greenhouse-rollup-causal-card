@@ -1080,6 +1080,9 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   }
 
   _detail(vm, level) {
+    // 二擇一 (v0.16.2): hover mode shows the reasons via the floating tip and
+    // suppresses the bottom box; the detail box is only enabled in non-hover mode.
+    if (this._config.hover_reasons !== false) return "";
     if (!this._selSide) return "";
     const block = (lv) => {
       const c = vm.covers[lv][this._selSide];

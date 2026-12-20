@@ -308,11 +308,14 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     basic.appendChild(this._text("卡片標題（留白＝不顯示）", c.title == null ? td.title : c.title, (v) => this._fire({ title: v }), "留白＝不顯示"));
     basic.appendChild(this._text("溫室標題（留白＝不顯示）", c.gh_title == null ? td.gh_title : c.gh_title, (v) => this._fire({ gh_title: v }), "留白＝不顯示"));
     basic.appendChild(this._text("溫室圖例（留白＝不顯示）", c.gh_legend == null ? td.gh_legend : c.gh_legend, (v) => this._fire({ gh_legend: v }), "留白＝不顯示"));
+    basic.appendChild(this._select("做動原因顯示方式", this._config.hover_reasons === false ? "box" : "hover", [
+      { value: "hover", label: "滑鼠經過浮動顯示" },
+      { value: "box", label: "下方說明框（點擊開啟）" },
+    ], (v) => this._fire({ hover_reasons: v !== "box" })));
     const hoverHint = document.createElement("div");
     hoverHint.className = "hint";
-    hoverHint.textContent = "滑鼠經過各面浮動顯示做動原因；點擊仍開啟完整 detail。";
+    hoverHint.textContent = "二擇一：選 hover 時以浮層顯示原因（不顯示下方說明框）；選下方說明框時以點擊開啟（不使用 hover）。";
     basic.appendChild(hoverHint);
-    basic.appendChild(this._bool("滑鼠經過顯示做動原因", c.hover_reasons, (v) => this._fire({ hover_reasons: v })));
     return basic;
   }
 

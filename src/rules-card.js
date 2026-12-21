@@ -1,11 +1,13 @@
 // UNiNUS Greenhouse Rollup Causal — firewall-style rules editor card (M8.2).
 //
 // A management card (not a display card): pick the integration entry, edit the
-// user-managed thresholds and the ordered rule chain (drag to reorder), flip
-// the D5 actuation switch, dry-run against live states, then save atomically
-// through the integration's WS commands. All server calls go through
-// this.hass.connection (authenticated WS) / callApi; every dynamic value goes
-// through esc(). UI text is zh-Hant.
+// user-managed thresholds (built-ins editable inline through their number
+// entities), edit the ordered rule chain (drag to reorder), flip the D5
+// actuation switch, dry-run against live states, then save atomically through
+// the integration's WS commands. UI is tabbed (rules / thresholds / about)
+// with a theme-aware palette: primary actions filled, secondary outlined,
+// destructive outlined-red, actuation-on solid red. All dynamic values pass
+// through esc(); UI text is zh-Hant.
 
 import {
   ACTION_KINDS,
@@ -37,20 +39,25 @@ const esc = (s) =>
   );
 
 const STYLES = `
-  .rc { padding: 12px; font: 14px/1.5 var(--primary-font-family, sans-serif); color: var(--primary-text-color, #fafafa); }
-  .rc h2 { margin: 0 0 8px; font-size: 16px; }
-  .rc .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
-  .rc .chip { padding: 2px 8px; border-radius: 10px; background: var(--secondary-background-color, #353a44); font-size: 12px; }
-  .rc .chip.on { background: #7a2f2f; }
-  .rc .chip.off { background: #2f5a3a; }
-  .rc button { background: var(--button-background-color, #03a9f4); color: var(--button-text-color, #fff); border: 0; border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 13px; }
-  .rc button.ghost { background: var(--secondary-background-color, #353a44); }
-  .rc button.danger { background: #a33; }
-  .rc input, .rc select { background: var(--card-background-color, #1c222b); color: inherit; border: 1px solid var(--divider-color, #40464f); border-radius: 5px; padding: 4px 6px; font-size: 13px; }
-  .rc input.num { width: 74px; }
+  .rc { padding: 12px; font: 14px/1.5 var(--primary-font-family, sans-serif); color: var(--primary-text-color, #e8eaed); }
+  .rc .hd { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .rc h2 { margin: 0; font-size: 16px; }
+  .rc .chip { padding: 2px 8px; border-radius: 10px; font-size: 12px; border: 1px solid var(--divider-color, #4a505c); color: var(--secondary-text-color, #9aa0a6); }
+  .rc .chip.on { background: #b71c1c; border-color: #b71c1c; color: #fff; }
+  .rc .chip.ok { border-color: #2e7d32; color: #81c784; }
+  .rc .btn { background: var(--primary-color, #03a9f4); color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 13px; font-weight: 600; }
+  .rc .btn.sec { background: transparent; color: var(--primary-text-color, #e8eaed); border: 1px solid var(--divider-color, #4a505c); font-weight: 400; }
+  .rc .btn.danger { background: transparent; color: #e57373; border: 1px solid #b71c1c; font-weight: 400; }
+  .rc .btn.warn { background: #b71c1c; color: #fff; border: 0; }
+  .rc .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .rc .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--divider-color, #4a505c); margin-bottom: 10px; }
+  .rc .tabs button { background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--secondary-text-color, #9aa0a6); padding: 8px 12px; cursor: pointer; font-size: 14px; border-radius: 0; font-weight: 400; }
+  .rc .tabs button.on { color: var(--primary-color, #03a9f4); border-bottom-color: var(--primary-color, #03a9f4); font-weight: 600; }
+  .rc input, .rc select { background: var(--card-background-color, #1c222b); color: inherit; border: 1px solid var(--divider-color, #4a505c); border-radius: 5px; padding: 4px 6px; font-size: 13px; }
+  .rc input.num { width: 78px; }
   .rc input.txt { width: 150px; }
-  .rc .sec { border: 1px solid var(--divider-color, #40464f); border-radius: 8px; margin-bottom: 10px; }
-  .rc .sec > h3 { margin: 0; padding: 8px 10px; font-size: 14px; border-bottom: 1px solid var(--divider-color, #40464f); display: flex; justify-content: space-between; align-items: center; }
+  .rc .sec { border: 1px solid var(--divider-color, #4a505c); border-radius: 8px; margin-bottom: 10px; }
+  .rc .sec > h3 { margin: 0; padding: 8px 10px; font-size: 14px; border-bottom: 1px solid var(--divider-color, #4a505c); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .rc .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 7px 10px; border-bottom: 1px solid var(--divider-color, #2c313a); }
   .rc .row:last-child { border-bottom: 0; }
   .rc .row.drag { cursor: grab; }
@@ -58,24 +65,33 @@ const STYLES = `
   .rc .grip { opacity: .55; font-size: 15px; }
   .rc .sub { padding: 8px 10px 10px 26px; background: var(--secondary-background-color, #262b33); }
   .rc .sub .row { border-bottom: 0; padding: 4px 0; }
-  .rc .muted { opacity: .7; font-size: 12px; }
+  .rc .muted { opacity: .72; font-size: 12px; }
   .rc .err { color: #ff8a80; font-size: 12px; margin: 4px 10px; }
   .rc .hit { padding: 4px 10px; font-size: 13px; border-bottom: 1px dashed var(--divider-color, #2c313a); }
   .rc label.ck { display: flex; gap: 4px; align-items: center; font-size: 13px; }
+  .rc .doc { padding: 8px 12px; font-size: 13px; }
+  .rc .doc li { margin: 4px 0; }
 `;
+
+const TABS = [
+  ["rules", "規則鏈"],
+  ["thresholds", "門檻值"],
+  ["about", "說明"],
+];
 
 export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
   constructor() {
     super();
     this._config = normalizeRulesConfig({});
     this._hass = null;
-    this._entries = null; // [{entry_id, title}]
+    this._entries = null;
     this._staged = { thresholds: [], rules: [] };
     this._builtins = [];
     this._actuation = false;
     this._semantics = "evaluate-all";
     this._dirty = false;
-    this._openRule = null; // _seq of expanded rule
+    this._tab = "rules";
+    this._openRule = null;
     this._dragFrom = null;
     this._dragOver = null;
     this._testHits = null;
@@ -251,6 +267,28 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
     this._loadState();
   }
 
+  // Built-in threshold edit: proxy through the threshold's own number entity
+  // (service call) — clamped server-side, options stay the single source of
+  // truth. The options-flow merge path is unsafe from a card because
+  // config_entries/get may omit options (would wipe thresholds).
+  async _saveBuiltin(index, value) {
+    const b = this._builtins[index];
+    if (!b || !b.entity_id || !this._hass) return;
+    let v = Number(value);
+    if (Number.isNaN(v)) return;
+    if (b.min != null && b.max != null) v = Math.max(b.min, Math.min(b.max, v));
+    try {
+      await this._hass.callApi("post", "services/number/set_value", {
+        entity_id: b.entity_id,
+        value: v,
+      });
+      this._notice = `內建門檻已更新：${b.key} = ${v}${b.unit || ""}`;
+    } catch (e) {
+      this._notice = "內建門檻寫入失敗：" + (e && e.message ? e.message : String(e));
+    }
+    this._loadState();
+  }
+
   // -------------------------------------------------------------------- drag
   _onDragStart(index, ev) {
     this._dragFrom = index;
@@ -285,9 +323,9 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
     }
     const entryId = this._entryId;
     const parts = [];
+    // header
+    parts.push(`<div class="hd">`);
     parts.push(`<h2>捲揚因果規則編輯器</h2>`);
-    // bar: entry picker + switch + semantics + actions
-    parts.push(`<div class="bar">`);
     if (entries.length > 1 || !this._config.entry_id) {
       parts.push(
         `<select data-act="pick-entry">` +
@@ -301,74 +339,111 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
       );
     }
     parts.push(
-      `<span class="chip ${this._actuation ? "on" : "off"}">D5 驅動開關：${this._actuation ? "開（可驅動設備）" : "關（純判斷）"}</span>`,
-      `<span class="chip">語義：${this._semantics === "first-match" ? "first-match（有序鏈）" : "evaluate-all（全評估）"}</span>`,
-      `<button data-act="toggle-d5" class="ghost">${this._actuation ? "關閉驅動" : "開啟驅動"}</button>`,
-      `<button data-act="dry-run" class="ghost">Dry-run 測試</button>`,
-      `<button data-act="reload" class="ghost">重新載入</button>`,
-      `<button data-act="save">${this._dirty ? "儲存●" : "儲存"}</button>`,
+      `<span class="chip ${this._actuation ? "on" : "ok"}">D5：${this._actuation ? "驅動中" : "純判斷"}</span>`,
+      `<span class="chip">${this._semantics === "first-match" ? "first-match" : "evaluate-all"}</span>`,
+      `<span style="flex:1"></span>`,
+      `<button data-act="toggle-d5" class="${this._actuation ? "warn" : "sec"}">${this._actuation ? "關閉驅動" : "開啟驅動"}</button>`,
+      `<button data-act="reload" class="btn sec">重新載入</button>`,
+      `<button data-act="save" class="btn">${this._dirty ? "儲存 ●" : "儲存"}</button>`,
       `</div>`
     );
     if (this._notice) parts.push(`<div class="err">${esc(this._notice)}</div>`);
     (this._errors || []).forEach((e) => parts.push(`<div class="err">${esc(e)}</div>`));
-
-    // thresholds section
-    parts.push(`<div class="sec"><h3>門檻值（可增刪）<button data-act="add-threshold" class="ghost">＋ 新增門檻值</button></h3>`);
-    this._staged.thresholds.forEach((t, i) => {
+    // tabs
+    parts.push(`<div class="tabs">`);
+    TABS.forEach(([key, label]) => {
       parts.push(
-        `<div class="row">
-          <input class="txt" data-act="th-name" data-i="${i}" value="${esc(t.name)}" placeholder="名稱">
-          <input class="txt" style="width:70px" data-act="th-unit" data-i="${i}" value="${esc(t.unit)}" placeholder="單位">
-          <input class="num" type="number" step="any" data-act="th-value" data-i="${i}" value="${esc(t.value)}" title="值">
-          <input class="num" type="number" step="any" data-act="th-min" data-i="${i}" value="${esc(t.min)}" title="最小">
-          <input class="num" type="number" step="any" data-act="th-max" data-i="${i}" value="${esc(t.max)}" title="最大">
-          <input class="num" type="number" step="any" data-act="th-step" data-i="${i}" value="${esc(t.step)}" title="step">
-          <button data-act="th-del" data-i="${i}" class="danger">刪除</button>
-        </div>`
+        `<button data-act="tab" data-tab="${key}" class="${this._tab === key ? "on" : ""}">${label}</button>`
       );
     });
-    if (this._builtins.length) {
-      parts.push(`<div class="row muted">內建裁決門檻值（不可刪；寫入走其 number entity／OptionsFlow）：</div>`);
-      this._builtins.forEach((b) => {
-        parts.push(
-          `<div class="row muted"><code>${esc(b.id)}</code>　${esc(b.unit || "")}　值：${b.value == null ? "unknown" : esc(b.value)}</div>`
-        );
-      });
-    }
     parts.push(`</div>`);
-
-    // rules section
-    parts.push(`<div class="sec"><h3>規則鏈（拖曳排序）<button data-act="add-rule" class="ghost">＋ 新增規則</button></h3>`);
-    this._staged.rules.forEach((r, i) => {
-      const open = this._openRule === r._seq;
-      parts.push(
-        `<div class="row drag${this._dragOver === i ? " over" : ""}" draggable="true" data-act="rule-head" data-i="${i}">
-          <span class="grip">⠿</span>
-          <span>${r.enabled ? "" : "［停用］"}</span>
-          <strong>${esc(r.name || "（未命名）")}</strong>
-          <span class="muted">${r.conditions.length} 條件・cooldown ${esc(r.cooldown)}s</span>
-          <span style="flex:1"></span>
-          <button data-act="rule-toggle" data-i="${i}" class="ghost">${open ? "收合" : "編輯"}</button>
-          <button data-act="rule-del" data-i="${i}" class="danger">刪除</button>
-        </div>`
-      );
-      if (open) parts.push(this._renderRuleEditor(r, i));
-    });
-    if (!this._staged.rules.length) {
-      parts.push(`<div class="row muted">尚無規則——按「＋ 新增規則」開始。</div>`);
-    }
-    parts.push(`</div>`);
-
-    // dry-run results
-    if (this._testHits) {
-      parts.push(`<div class="sec"><h3>Dry-run 結果</h3>`);
-      if (!this._testHits.length) parts.push(`<div class="row muted">無命中。</div>`);
-      this._testHits.forEach((h) => parts.push(`<div class="hit">${esc(fmtHit(h))}</div>`));
-      parts.push(`</div>`);
-    }
-
+    if (this._tab === "rules") parts.push(this._renderRulesTab());
+    else if (this._tab === "thresholds") parts.push(this._renderThresholdsTab());
+    else parts.push(this._renderAboutTab());
     this._el.innerHTML = parts.join("");
     this._bind();
+  }
+
+  _renderRulesTab() {
+    let html = `<div class="sec"><h3>規則鏈（拖曳排序）<span style="flex:1"></span><button data-act="dry-run" class="btn sec">Dry-run 測試</button><button data-act="add-rule" class="btn">＋ 新增規則</button></h3>`;
+    this._staged.rules.forEach((r, i) => {
+      const open = this._openRule === r._seq;
+      html += `<div class="row drag${this._dragOver === i ? " over" : ""}" draggable="true" data-act="rule-head" data-i="${i}">
+        <span class="grip">⠿</span>
+        <span>${r.enabled ? "" : "［停用］"}</span>
+        <strong>${esc(r.name || "（未命名）")}</strong>
+        <span class="muted">${r.conditions.length} 條件・cooldown ${esc(r.cooldown)}s</span>
+        <span style="flex:1"></span>
+        <button data-act="rule-toggle" data-i="${i}" class="btn sec">${open ? "收合" : "編輯"}</button>
+        <button data-act="rule-del" data-i="${i}" class="btn danger">刪除</button>
+      </div>`;
+      if (open) html += this._renderRuleEditor(r, i);
+    });
+    if (!this._staged.rules.length) {
+      html += `<div class="row muted">尚無規則——按「＋ 新增規則」開始。</div>`;
+    }
+    html += `</div>`;
+    if (this._testHits) {
+      html += `<div class="sec"><h3>Dry-run 結果</h3>`;
+      if (!this._testHits.length) html += `<div class="row muted">無命中。</div>`;
+      this._testHits.forEach((h) => (html += `<div class="hit">${esc(fmtHit(h))}</div>`));
+      html += `</div>`;
+    }
+    return html;
+  }
+
+  _renderThresholdsTab() {
+    let html = `<div class="sec"><h3>自訂門檻值（可增刪）<span style="flex:1"></span><button data-act="add-threshold" class="btn">＋ 新增門檻值</button></h3>`;
+    this._staged.thresholds.forEach((t, i) => {
+      html += `<div class="row">
+        <input class="txt" data-act="th-name" data-i="${i}" value="${esc(t.name)}" placeholder="名稱">
+        <input class="txt" style="width:70px" data-act="th-unit" data-i="${i}" value="${esc(t.unit)}" placeholder="單位">
+        <input class="num" type="number" step="any" data-act="th-value" data-i="${i}" value="${esc(t.value)}" title="值">
+        <input class="num" type="number" step="any" data-act="th-min" data-i="${i}" value="${esc(t.min)}" title="最小">
+        <input class="num" type="number" step="any" data-act="th-max" data-i="${i}" value="${esc(t.max)}" title="最大">
+        <input class="num" type="number" step="any" data-act="th-step" data-i="${i}" value="${esc(t.step)}" title="step">
+        <button data-act="th-del" data-i="${i}" class="btn danger">刪除</button>
+      </div>`;
+    });
+    if (!this._staged.thresholds.length) {
+      html += `<div class="row muted">尚無自訂門檻值。</div>`;
+    }
+    html += `</div>`;
+    html += `<div class="sec"><h3>內建裁決門檻值（可直接編輯值）</h3>`;
+    this._builtins.forEach((b, i) => {
+      const range =
+        b.min != null && b.max != null ? `${b.min}～${b.max}${b.unit || ""}` : "";
+      html += `<div class="row">
+        <code>${esc(b.id)}</code>
+        <span class="muted">${esc(b.unit || "")}${range ? "　範圍 " + esc(range) : ""}</span>
+        <span style="flex:1"></span>
+        <input class="num" type="number" step="any" data-act="bi-value" data-i="${i}" value="${b.value == null ? "" : esc(b.value)}" placeholder="unknown" ${b.entity_id ? "" : "disabled"}>
+      </div>`;
+    });
+    html += `<div class="row muted">值寫入走各門檻的 number entity（options 為單一來源、服務端 clamp）；裁決邏輯即時生效。</div></div>`;
+    return html;
+  }
+
+  _renderAboutTab() {
+    const refs = this._referencedSensors();
+    return `<div class="sec"><h3>說明</h3><div class="doc"><ul>
+      <li><strong>雙模式語義</strong>：D5 開關開＝first-match（有序鏈，第一條命中即停，避免矛盾驅動指令）；關＝evaluate-all（全部規則獨立評估、完整可見）。</li>
+      <li><strong>cooldown</strong>：每規則最小動作間隔（預設 ${DEFAULT_COOLDOWN}s）；cooldown 內跳過動作執行，但結果 sensor 仍即時反映命中狀態。</li>
+      <li><strong>自動稽核</strong>：每次命中過 cooldown 即發 <code>uninus_greenhouse_rollup_causal_rule_fired</code> 事件＋計數（last_fired／fired_count）。</li>
+      <li><strong>D5 驅動開關</strong>：預設關＝純判斷（整合永不驅動設備）；開＝規則可帶 cover 開／閉／停動作。</li>
+      <li><strong>規則引用感測器</strong>：${refs.length ? esc(refs.join("、")) : "（尚無）"}</li>
+      <li><strong>儲存</strong>＝thresholds_save＋rules_save 整份原子寫；存檔不觸發動作（避免 surprise-fire），Dry-run 可預覽命中。</li>
+    </ul></div></div>`;
+  }
+
+  _referencedSensors() {
+    const s = new Set();
+    this._staged.rules.forEach((r) =>
+      r.conditions.forEach((c) => {
+        if (c.sensor) s.add(c.sensor);
+      })
+    );
+    return [...s].sort();
   }
 
   _renderRuleEditor(r, i) {
@@ -396,17 +471,17 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
       } else {
         html += `<input class="txt" data-act="c-value" data-i="${i}" data-j="${j}" value="${esc(c.value)}" placeholder="值（數字或字串）">`;
       }
-      html += `<button data-act="c-del" data-i="${i}" data-j="${j}" class="danger">刪除</button></div>`;
+      html += `<button data-act="c-del" data-i="${i}" data-j="${j}" class="btn danger">刪除</button></div>`;
     });
-    html += `<div class="row"><button data-act="c-add" data-i="${i}" class="ghost">＋ 條件</button>`;
+    html += `<div class="row"><button data-act="c-add" data-i="${i}" class="btn sec">＋ 條件</button>`;
     if (this._actuation) {
       r.actions.forEach((a, j) => {
         html += `<span class="muted">動作</span>
           <select data-act="a-kind" data-i="${i}" data-j="${j}">${ACTION_KINDS.map((k) => `<option value="${k}"${a.kind === k ? " selected" : ""}>${esc(ACTION_LABELS[k])}</option>`).join("")}</select>
           <input class="txt" data-act="a-target" data-i="${i}" data-j="${j}" value="${esc(a.target)}" list="rc-covers" placeholder="cover entity">
-          <button data-act="a-del" data-i="${i}" data-j="${j}" class="danger">刪除</button>`;
+          <button data-act="a-del" data-i="${i}" data-j="${j}" class="btn danger">刪除</button>`;
       });
-      html += `<button data-act="a-add" data-i="${i}" class="ghost">＋ 動作</button>`;
+      html += `<button data-act="a-add" data-i="${i}" class="btn sec">＋ 動作</button>`;
     } else {
       html += `<span class="muted">驅動動作僅在 D5 開關開啟時可加。</span>`;
     }
@@ -416,7 +491,7 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
 
   // -------------------------------------------------------------------- bind
   _bind() {
-    const root = this._shadowRoot();
+    const root = this.shadowRoot;
     root.querySelectorAll("[data-act]").forEach((node) => {
       const act = node.getAttribute("data-act");
       const i = Number(node.getAttribute("data-i") || "-1");
@@ -425,6 +500,12 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
       const cond = () => rule().conditions[j];
       const th = () => this._staged.thresholds[i];
       switch (act) {
+        case "tab":
+          node.addEventListener("click", () => {
+            this._tab = node.getAttribute("data-tab") || "rules";
+            this._render();
+          });
+          break;
         case "pick-entry":
           node.addEventListener("change", () => {
             this._config = { ...this._config, entry_id: node.value };
@@ -456,11 +537,15 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
             this._markDirty();
           });
           break;
+        case "bi-value":
+          node.addEventListener("change", () => this._saveBuiltin(i, node.value));
+          break;
         case "add-rule":
           node.addEventListener("click", () => {
             const r = emptyRule();
             r._open = true;
             this._openRule = r._seq;
+            this._tab = "rules";
             this._staged.rules = this._staged.rules.concat([r]);
             this._markDirty();
           });
@@ -593,10 +678,6 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
       dl2.innerHTML = covers.map((id) => `<option value="${esc(id)}">`).join("");
       root.appendChild(dl2);
     }
-  }
-
-  _shadowRoot() {
-    return this.shadowRoot;
   }
 
   _dispatchConfig() {

@@ -716,7 +716,11 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
             else if (act.startsWith("r-")) rule()[key] = node.value;
             else if (act.startsWith("c-")) cond()[key] = node.value;
             else rule().actions[j][key] = node.value;
+            // Mark dirty WITHOUT re-rendering: a re-render per keystroke
+            // would rebuild the input being typed into and drop focus.
             this._dirty = true;
+            const sv = this._el.querySelector('[data-act="save"]');
+            if (sv) sv.textContent = "儲存 ●";
           });
           break;
         case "r-enabled":

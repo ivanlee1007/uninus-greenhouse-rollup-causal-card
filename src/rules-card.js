@@ -226,19 +226,20 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
     if (!entryId || !this._hass) return;
     const target = !this._actuation;
     try {
-      // Options flow (not the setup flow): POST the entry's current options
-      // with the flipped switch — the setup flow's schema would 400.
+      // Options flow: creation body is {handler: <entry_id>} (HA quirk — the
+      // options-flow manager maps handler→entry) and progress posts to
+      // options/flow/{flow_id}; the plain setup-flow endpoints 400 here.
       const flow = await this._hass.callApi(
         "post",
         "config/config_entries/options/flow",
-        { entry_id: entryId }
+        { handler: entryId }
       );
       const entries = await this._hass.callApi("get", "config/config_entries/entry");
       const entry = entries.find((e) => e.entry_id === entryId);
       const options = (entry && entry.options) || {};
       await this._hass.callApi(
         "post",
-        "config/config_entries/flow/" + flow.flow_id,
+        "config/config_entries/options/flow/" + flow.flow_id,
         { ...options, actuation_enabled: target }
       );
       this._notice = target

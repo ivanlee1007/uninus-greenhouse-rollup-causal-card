@@ -12,9 +12,11 @@ if (!customElements.get(RULES_TAG)) customElements.define(RULES_TAG, UninusGreen
 if (!customElements.get(CARD_TAG)) customElements.define(CARD_TAG, UninusGreenhouseRollupCausalCard);
 
 window.customCards = window.customCards || [];
-if (!window.customCards.some((card) => card.type === CARD_TAG)) {
+if (!window.customCards.some((card) => card.type === "custom:" + CARD_TAG)) {
   window.customCards.push({
-    type: CARD_TAG,
+    // Registry type carries the custom: prefix — the card picker inserts it
+    // verbatim, and Lovelace validation rejects un-prefixed unknown types.
+    type: "custom:" + CARD_TAG,
     name: "UNiNUS Greenhouse Rollup Causal Card",
     description: "Greenhouse roll-up causal card (V4 unified): top-down plan, wind/rain, zone capsules, gate verdicts. Read-only.",
     preview: true,
@@ -23,7 +25,7 @@ if (!window.customCards.some((card) => card.type === CARD_TAG)) {
 }
 
 window.customCards.push({
-  type: RULES_TAG,
+  type: "custom:" + RULES_TAG,
   name: "UNiNUS Greenhouse Rollup Causal Rules Editor",
   description: "Firewall-style rules editor: thresholds + ordered rule chain + D5 actuation switch (management card).",
   preview: false,

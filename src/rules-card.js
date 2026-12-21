@@ -131,6 +131,10 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
     this._fstate = "all";
     this._records = [];
     this._recFilter = "all";
+    this._ioOpen = false;
+    this._ioIncBuiltins = false;
+    this._ioIncActuation = false;
+    this._ioImport = null;
     this._refocusQ = false;
     this._errors = [];
     this._notice = "";
@@ -389,12 +393,14 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
       `<span class="chip">${this._semantics === "first-match" ? "first-match" : "evaluate-all"}</span>`,
       `<span style="flex:1"></span>`,
       `<button data-act="toggle-d5" class="${this._actuation ? "warn" : "sec"}">${this._actuation ? "關閉驅動" : "開啟驅動"}</button>`,
+      `<button data-act="io-toggle" class="btn sec">匯出／匯入</button>`,
       `<button data-act="reload" class="btn sec">重新載入</button>`,
       `<button data-act="save" class="btn">${this._dirty ? "儲存 ●" : "儲存"}</button>`,
       `</div>`
     );
     if (this._notice) parts.push(`<div class="err">${esc(this._notice)}</div>`);
     (this._errors || []).forEach((e) => parts.push(`<div class="err">${esc(e)}</div>`));
+    if (this._ioOpen) parts.push(this._renderIoPanel());
     // tabs
     parts.push(`<div class="tabs">`);
     TABS.forEach(([key, label]) => {
@@ -591,6 +597,149 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
     return html;
   }
 
+  _fmtStamp() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
+  }
+
+  _renderIoPanel() {
+    let html = `<div class="sec"><h3>匯出／匯入<span style="flex:1"></span><button data-act="io-close" class="btn sec">關閉</button></h3>`;
+    html += `<div class="row">
+      <label class="ck"><input type="checkbox" data-act="io-inc-b"${this._ioIncBuiltins ? " checked" : ""}>帶入內建門檻值</label>
+      <label class="ck"><input type="checkbox" data-act="io-inc-a"${this._ioIncActuation ? " checked" : ""}>帶入 D5 開關</label>
+      <span style="flex:1"></span>
+      <button data-act="io-export" class="btn">匯出 JSON</button>
+    </div>`;
+    html += `<div class="row">
+      <button data-act="io-pick" class="btn sec">選擇匯入檔案…</button>
+      <input type="file" accept=".json,application/json" style="display:none" data-act="io-file">
+      <span class="muted">匯入＝整份替換（replace-only）；內建值走 number entity、D5 走 options。</span>
+    </div>`;
+    const imp = this._ioImport;
+    if (imp) {
+      html += `<div class="row muted">預覽：${imp.thresholds} 門檻值・${imp.rules} 規則${imp.builtins ? `・內建 ${imp.builtins} 鍵` : ""}${imp.actuation != null ? `・D5=${imp.actuation ? "開" : "關"}` : ""}（來源：${esc(imp.source || "?")}）</div>`;
+      (imp.warnings || []).forEach((w) => (html += `<div class="err">警告：${esc(w)}</div>`));
+      html += `<div class="row"><button data-act="io-import" class="btn">確認匯入（替換）</button><button data-act="io-cancel" class="btn sec">取消</button></div>`;
+    }
+    html += `</div>`;
+    return html;
+  }
+
+  async _exportBundle() {
+    const entryId = this._entryId;
+    if (!entryId || !this._hass) return;
+    const D = "uninus_greenhouse_rollup_causal/";
+    try {
+      const bundle = await this._hass.connection.sendMessagePromise({
+        type: D + "rules_export",
+        entry_id: entryId,
+        include_builtins: this._ioIncBuiltins,
+        include_actuation: this._ioIncActuation,
+      });
+      const title = (this._entries || []).find((e) => e.entry_id === entryId);
+      const name = `${(title && title.title) || "entry"}_rules_${this._fmtStamp()}.json`;
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+        type: "application/json",
+      });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      this._notice = `已匯出 ${name}（${(bundle.rules || []).length} 規則・${(bundle.thresholds || []).length} 門檻值）。`;
+    } catch (e) {
+      this._notice = "匯出失敗：" + (e && e.message ? e.message : String(e));
+    }
+    this._render();
+  }
+
+  _readImportFile(node) {
+    const file = node.files && node.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const bundle = JSON.parse(String(reader.result));
+        if (!bundle || !Array.isArray(bundle.thresholds) || !Array.isArray(bundle.rules)) {
+          this._ioImport = {
+            thresholds: 0,
+            rules: 0,
+            warnings: ["檔案缺少 thresholds／rules 陣列——非本產品 envelope。"],
+          };
+        } else {
+          const thIds = new Set(
+            bundle.thresholds.map((t) => t && t.id).filter(Boolean)
+          );
+          const warnings = [];
+          const states = (this._hass && this._hass.states) || {};
+          const unknown = new Set();
+          const dangling = new Set();
+          bundle.rules.forEach((r) => {
+            (r.conditions || []).forEach((c) => {
+              if (c.sensor && !states[c.sensor]) unknown.add(c.sensor);
+              if (
+                c.threshold_id &&
+                !String(c.threshold_id).startsWith("builtin:") &&
+                !thIds.has(c.threshold_id)
+              )
+                dangling.add(c.threshold_id);
+            });
+          });
+          if (unknown.size) warnings.push("感測器不存在於本 instance：" + [...unknown].join("、"));
+          if (dangling.size) warnings.push("門檻引用懸空：" + [...dangling].join("、"));
+          this._ioImport = {
+            bundle,
+            thresholds: bundle.thresholds.length,
+            rules: bundle.rules.length,
+            builtins: bundle.builtins ? Object.keys(bundle.builtins).length : 0,
+            actuation:
+              typeof bundle.actuation_enabled === "boolean"
+                ? bundle.actuation_enabled
+                : null,
+            source: bundle.source_entry || file.name,
+            warnings,
+          };
+        }
+      } catch (e) {
+        this._ioImport = {
+          thresholds: 0,
+          rules: 0,
+          warnings: ["JSON 解析失敗：" + (e && e.message ? e.message : String(e))],
+        };
+      }
+      this._render();
+    };
+    reader.readAsText(file);
+  }
+
+  async _importBundle() {
+    const imp = this._ioImport;
+    const entryId = this._entryId;
+    if (!imp || !imp.bundle || !entryId || !this._hass) return;
+    const D = "uninus_greenhouse_rollup_causal/";
+    const payload = {
+      type: D + "rules_import",
+      entry_id: entryId,
+      thresholds: imp.bundle.thresholds,
+      rules: imp.bundle.rules,
+    };
+    if (imp.bundle.builtins) payload.builtins = imp.bundle.builtins;
+    if (typeof imp.bundle.actuation_enabled === "boolean")
+      payload.actuation_enabled = imp.bundle.actuation_enabled;
+    try {
+      const res = await this._hass.connection.sendMessagePromise(payload);
+      this._ioImport = null;
+      this._ioOpen = false;
+      this._notice = `已匯入：${res.rules} 規則・${res.thresholds} 門檻值${res.builtins ? `・內建 ${res.builtins} 鍵` : ""}${res.actuation_enabled != null ? `・D5=${res.actuation_enabled ? "開" : "關"}` : ""}。`;
+    } catch (e) {
+      this._notice = "匯入失敗：" + (e && e.message ? e.message : String(e));
+    }
+    this._loadState();
+  }
+
   _renderAboutTab() {
     const refs = this._referencedSensors();
     return `<div class="sec"><h3>說明</h3><div class="doc"><ul>
@@ -722,6 +871,51 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
           break;
         case "rec-refresh":
           node.addEventListener("click", () => this._loadState());
+          break;
+        case "io-toggle":
+          node.addEventListener("click", () => {
+            this._ioOpen = !this._ioOpen;
+            this._ioImport = null;
+            this._render();
+          });
+          break;
+        case "io-close":
+          node.addEventListener("click", () => {
+            this._ioOpen = false;
+            this._ioImport = null;
+            this._render();
+          });
+          break;
+        case "io-inc-b":
+          node.addEventListener("change", () => {
+            this._ioIncBuiltins = node.checked;
+          });
+          break;
+        case "io-inc-a":
+          node.addEventListener("change", () => {
+            this._ioIncActuation = node.checked;
+          });
+          break;
+        case "io-export":
+          node.addEventListener("click", () => this._exportBundle());
+          break;
+        case "io-pick":
+          node.addEventListener("click", () => {
+            const f = this._el.querySelector('[data-act="io-file"]');
+            if (f) f.click();
+          });
+          break;
+        case "io-file":
+          node.addEventListener("change", () => this._readImportFile(node));
+          break;
+        case "io-import":
+          node.addEventListener("click", () => this._importBundle());
+          break;
+        case "io-cancel":
+          node.addEventListener("click", () => {
+            this._ioImport = null;
+            this._render();
+          });
           break;
         case "save":
           node.addEventListener("click", () => this._save());

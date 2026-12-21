@@ -134,7 +134,13 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
 
   async _loadState() {
     const entryId = this._entryId;
-    if (!entryId || !this._hass) return;
+    if (!entryId || !this._hass) {
+      // No entry selected (multi-entry dashboard): show the picker instead of
+      // sticking on the loading state forever.
+      this._loading = false;
+      this._render();
+      return;
+    }
     this._loading = true;
     this._render();
     const D = "uninus_greenhouse_rollup_causal/";
@@ -220,9 +226,13 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
     if (!entryId || !this._hass) return;
     const target = !this._actuation;
     try {
-      const flow = await this._hass.callApi("post", "config/config_entries/flow", {
-        handler: "uninus_greenhouse_rollup_causal",
-      });
+      // Options flow (not the setup flow): POST the entry's current options
+      // with the flipped switch — the setup flow's schema would 400.
+      const flow = await this._hass.callApi(
+        "post",
+        "config/config_entries/options/flow",
+        { entry_id: entryId }
+      );
       const entries = await this._hass.callApi("get", "config/config_entries/entry");
       const entry = entries.find((e) => e.entry_id === entryId);
       const options = (entry && entry.options) || {};

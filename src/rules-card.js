@@ -260,12 +260,15 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
         entry_id: entryId,
         rules: this._staged.rules.map(ruleToSave),
       });
-      this._notice = "已儲存。";
       this._errors = [];
     } catch (e) {
       this._notice = "儲存失敗：" + (e && e.message ? e.message : String(e));
+      this._render();
+      return;
     }
-    this._loadState();
+    await this._loadState();
+    this._notice = "已儲存。";
+    this._render();
   }
 
   async _dryRun() {
@@ -733,11 +736,12 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
       const res = await this._hass.connection.sendMessagePromise(payload);
       this._ioImport = null;
       this._ioOpen = false;
+      await this._loadState();
       this._notice = `已匯入：${res.rules} 規則・${res.thresholds} 門檻值${res.builtins ? `・內建 ${res.builtins} 鍵` : ""}${res.actuation_enabled != null ? `・D5=${res.actuation_enabled ? "開" : "關"}` : ""}。`;
     } catch (e) {
       this._notice = "匯入失敗：" + (e && e.message ? e.message : String(e));
     }
-    this._loadState();
+    this._render();
   }
 
   _renderAboutTab() {

@@ -99,11 +99,13 @@ const STYLES = `
   .rc .fbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
   .rc .fbar input { width: 220px; }
   .rc .fbar .count { color: var(--secondary-text-color, #7d8b99); font-size: 12px; margin-left: auto; }
+  .rc .kv { color: var(--secondary-text-color, #9fb0c0); font-size: 12px; margin: 1px 0; }
 `;
 
 const TABS = [
   ["rules", "規則鏈"],
   ["thresholds", "門檻值"],
+  ["records", "紀錄"],
   ["about", "說明"],
 ];
 
@@ -127,6 +129,8 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
     this._runtime = {};
     this._q = "";
     this._fstate = "all";
+    this._records = [];
+    this._recFilter = "all";
     this._refocusQ = false;
     this._errors = [];
     this._notice = "";
@@ -196,10 +200,14 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
     this._render();
     const D = "uninus_greenhouse_rollup_causal/";
     try {
-      const [rl, tl] = await Promise.all([
+      const [rl, tl, recRes] = await Promise.all([
         this._hass.connection.sendMessagePromise({ type: D + "rules_list", entry_id: entryId }),
         this._hass.connection.sendMessagePromise({ type: D + "thresholds_list", entry_id: entryId }),
+        this._hass.connection
+          .sendMessagePromise({ type: D + "rules_records_list", entry_id: entryId, limit: 100 })
+          .catch(() => ({ records: [] })),
       ]);
+      this._records = recRes.records || [];
       this._staged = {
         rules: (rl.rules || []).map(ruleFromWs),
         thresholds: (tl.thresholds || []).map(thresholdFromWs),
@@ -397,6 +405,7 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
     parts.push(`</div>`);
     if (this._tab === "rules") parts.push(this._renderRulesTab());
     else if (this._tab === "thresholds") parts.push(this._renderThresholdsTab());
+    else if (this._tab === "records") parts.push(this._renderRecordsTab());
     else parts.push(this._renderAboutTab());
     this._el.innerHTML = parts.join("");
     this._bind();
@@ -523,6 +532,65 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
     return html;
   }
 
+  _fmtClock(ts) {
+    if (!ts) return "—";
+    const d = new Date(ts * 1000);
+    const p = (n) => String(n).padStart(2, "0");
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+
+  _renderRecordsTab() {
+    const flt = this._recFilter;
+    const all = this._records || [];
+    const list = all.filter((r) => {
+      if (flt === "hits") return !r.cooldown_skipped;
+      if (flt === "actions") return (r.actions || []).length > 0;
+      return true;
+    });
+    let html = `<div class="fbar">
+      <button data-act="rec-filter" data-f="all" class="btn ${flt === "all" ? "" : "sec"}">全部</button>
+      <button data-act="rec-filter" data-f="hits" class="btn ${flt === "hits" ? "" : "sec"}">命中</button>
+      <button data-act="rec-filter" data-f="actions" class="btn ${flt === "actions" ? "" : "sec"}">動作</button>
+      <span class="count">${list.length} / ${all.length} 筆</span>
+      <button data-act="rec-refresh" class="btn sec">重新整理</button>
+    </div>`;
+    html += `<table class="ft"><thead><tr><th>#</th><th>時間</th><th>規則</th><th>研判</th><th>條件快照</th><th>動作</th><th>語義</th></tr></thead><tbody>`;
+    list.forEach((r, i) => {
+      const conds = (r.conditions || [])
+        .map(
+          (c) =>
+            `<div class="kv"><span>${esc(c.sensor)}</span> <span class="op">${esc(c.op)}</span> <span>${esc(c.current == null ? "unknown" : c.current)}</span>${c.threshold_id ? ` <span class="thr">（${esc(c.threshold_id)}＝${esc(c.resolved == null ? "unknown" : c.resolved)}）</span>` : ""} ${c.matched ? "✓" : "✗"}</div>`
+        )
+        .join("");
+      const acts = (r.actions || []).length
+        ? r.actions
+            .map((a) => {
+              const k = a.kind === "cover_open" ? "open" : a.kind === "cover_close" ? "close" : "stop";
+              const lbl = k === "open" ? "開" : k === "close" ? "閉" : "停";
+              const st = a.status === "executed" ? "已執行" : a.status === "failed" ? "失敗" : "僅記錄";
+              return `<div class="kv"><span class="badge ${k}">${lbl}</span>${esc(a.target)} <span class="audit">${st}</span></div>`;
+            })
+            .join("")
+        : r.cooldown_skipped
+          ? `<span class="audit">—（cooldown 抑制）</span>`
+          : `<span class="audit">—</span>`;
+      html += `<tr>
+        <td class="audit">${i + 1}</td>
+        <td class="audit">${this._fmtClock(r.ts)}</td>
+        <td class="nm">${esc(r.rule || r.rule_id)}</td>
+        <td>${r.cooldown_skipped ? `<span class="badge stop">cooldown 跳過</span>` : `<span class="badge open">命中</span>`}</td>
+        <td>${conds || `<span class="audit">—</span>`}</td>
+        <td>${acts}</td>
+        <td class="audit">${esc(r.semantics || "")}</td>
+      </tr>`;
+    });
+    if (!list.length) {
+      html += `<tr><td colspan="7" class="muted" style="padding:10px">尚無紀錄——過 cooldown 的命中（與驅動開啟時的 cooldown 抑制）會產生紀錄。</td></tr>`;
+    }
+    html += `</tbody></table>`;
+    return html;
+  }
+
   _renderAboutTab() {
     const refs = this._referencedSensors();
     return `<div class="sec"><h3>說明</h3><div class="doc"><ul>
@@ -645,6 +713,15 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
             rule().enabled = node.checked;
             this._markDirty();
           });
+          break;
+        case "rec-filter":
+          node.addEventListener("click", () => {
+            this._recFilter = node.getAttribute("data-f") || "all";
+            this._render();
+          });
+          break;
+        case "rec-refresh":
+          node.addEventListener("click", () => this._loadState());
           break;
         case "save":
           node.addEventListener("click", () => this._save());

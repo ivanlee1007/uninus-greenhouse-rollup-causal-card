@@ -20,7 +20,6 @@ import {
   emptyCondition,
   emptyRule,
   emptyThreshold,
-  fmtHit,
   getStubRulesConfig,
   moveItem,
   normalizeRulesConfig,
@@ -71,6 +70,35 @@ const STYLES = `
   .rc label.ck { display: flex; gap: 4px; align-items: center; font-size: 13px; }
   .rc .doc { padding: 8px 12px; font-size: 13px; }
   .rc .doc li { margin: 4px 0; }
+  .rc table.ft { width: 100%; border-collapse: collapse; }
+  .rc table.ft th { position: sticky; top: 0; background: var(--card-background-color, #1c222b); color: var(--secondary-text-color, #8fa0b0); font-size: 11px; text-transform: uppercase; letter-spacing: .4px; text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--divider-color, #4a505c); white-space: nowrap; z-index: 2; }
+  .rc table.ft td { padding: 6px 8px; border-bottom: 1px solid var(--divider-color, #2c313a); vertical-align: middle; font-size: 12.5px; }
+  .rc table.ft tr:nth-child(even) td { background: var(--secondary-background-color, #181e27); }
+  .rc table.ft tr.tr-hit td { box-shadow: inset 3px 0 0 #2e7d32; }
+  .rc table.ft tr.tr-off td.nm { color: var(--secondary-text-color, #6b7885); }
+  .rc td.nm { font-weight: 600; cursor: pointer; }
+  .rc td.nm:hover { color: var(--primary-color, #6db3f2); }
+  .rc .cond .op { color: #e0b341; }
+  .rc .cond .thr { color: #6db3f2; }
+  .rc .cond .and { color: #5b6a78; }
+  .rc .badge { display: inline-block; border-radius: 3px; padding: 1px 7px; font-size: 11px; margin-right: 4px; border: 1px solid; }
+  .rc .badge.close { color: #ff9d9d; border-color: #8a2f2f; background: #2a1518; }
+  .rc .badge.open { color: #93d69a; border-color: #2e7d32; background: #14251a; }
+  .rc .badge.stop { color: #e6c07b; border-color: #8a6d2f; background: #262013; }
+  .rc .audit { color: var(--secondary-text-color, #7d8b99); font-size: 11.5px; white-space: nowrap; }
+  .rc .sw { position: relative; width: 30px; height: 16px; display: inline-block; }
+  .rc .sw input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .rc .sw .tr { position: absolute; inset: 0; background: var(--divider-color, #33414f); border-radius: 8px; transition: .15s; cursor: pointer; }
+  .rc .sw .tr:before { content: ""; position: absolute; width: 12px; height: 12px; left: 2px; top: 2px; background: var(--secondary-text-color, #9fb0c0); border-radius: 50%; transition: .15s; }
+  .rc .sw input:checked + .tr { background: var(--primary-color, #1f6feb); }
+  .rc .sw input:checked + .tr:before { transform: translateX(14px); background: #fff; }
+  .rc tr.detail td { background: var(--primary-background-color, #10161d) !important; padding: 10px 14px; }
+  .rc tr.detail h4 { color: var(--secondary-text-color, #8fa0b0); font-size: 11px; text-transform: uppercase; margin: 8px 0 4px; }
+  .rc tr.detail .kv { color: var(--secondary-text-color, #9fb0c0); margin: 2px 0; font-size: 12.5px; }
+  .rc tr.detail .kv b { color: var(--primary-text-color, #d7dce4); }
+  .rc .fbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .rc .fbar input { width: 220px; }
+  .rc .fbar .count { color: var(--secondary-text-color, #7d8b99); font-size: 12px; margin-left: auto; }
 `;
 
 const TABS = [
@@ -95,6 +123,11 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
     this._dragFrom = null;
     this._dragOver = null;
     this._testHits = null;
+    this._hitIds = null;
+    this._runtime = {};
+    this._q = "";
+    this._fstate = "all";
+    this._refocusQ = false;
     this._errors = [];
     this._notice = "";
     this._loading = true;
@@ -172,10 +205,12 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
         thresholds: (tl.thresholds || []).map(thresholdFromWs),
       };
       this._builtins = tl.builtins || [];
+      this._runtime = rl.runtime || {};
       this._actuation = !!tl.actuation_enabled;
       this._semantics = tl.semantics || "evaluate-all";
       this._dirty = false;
       this._testHits = null;
+      this._hitIds = null;
       this._errors = [];
       this._notice = "";
     } catch (e) {
@@ -232,6 +267,7 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
         rules: this._staged.rules.map(ruleToSave),
       });
       this._testHits = res.hits || [];
+      this._hitIds = new Set((res.hits || []).map((h) => h.rule_id));
       this._notice = `Dry-run：${this._testHits.length} 條命中（語義 ${res.semantics}）`;
     } catch (e) {
       this._notice = "Dry-run 失敗：" + (e && e.message ? e.message : String(e));
@@ -364,33 +400,88 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
     else parts.push(this._renderAboutTab());
     this._el.innerHTML = parts.join("");
     this._bind();
+    if (this._refocusQ) {
+      this._refocusQ = false;
+      const n = this._el.querySelector('[data-act="q"]');
+      if (n) {
+        n.focus();
+        n.setSelectionRange(n.value.length, n.value.length);
+      }
+    }
+  }
+
+  _fmtFired(ts) {
+    if (!ts) return "—";
+    const d = new Date(ts * 1000);
+    const p = (n) => String(n).padStart(2, "0");
+    return `${p(d.getHours())}:${p(d.getMinutes())}`;
   }
 
   _renderRulesTab() {
-    let html = `<div class="sec"><h3>規則鏈（拖曳排序）<span style="flex:1"></span><button data-act="dry-run" class="btn sec">Dry-run 測試</button><button data-act="add-rule" class="btn">＋ 新增規則</button></h3>`;
-    this._staged.rules.forEach((r, i) => {
-      const open = this._openRule === r._seq;
-      html += `<div class="row drag${this._dragOver === i ? " over" : ""}" draggable="true" data-act="rule-head" data-i="${i}">
-        <span class="grip">⠿</span>
-        <span>${r.enabled ? "" : "［停用］"}</span>
-        <strong>${esc(r.name || "（未命名）")}</strong>
-        <span class="muted">${r.conditions.length} 條件・cooldown ${esc(r.cooldown)}s</span>
-        <span style="flex:1"></span>
-        <button data-act="rule-toggle" data-i="${i}" class="btn sec">${open ? "收合" : "編輯"}</button>
-        <button data-act="rule-del" data-i="${i}" class="btn danger">刪除</button>
-      </div>`;
-      if (open) html += this._renderRuleEditor(r, i);
+    const q = this._q.trim().toLowerCase();
+    const list = this._staged.rules.filter((r) => {
+      if (this._fstate === "on" && !r.enabled) return false;
+      if (this._fstate === "off" && r.enabled) return false;
+      if (!q) return true;
+      const hay = [
+        r.name,
+        ...r.conditions.map((c) => `${c.sensor} ${c.op} ${c.threshold_id || c.value}`),
+        ...r.actions.map((a) => `${a.kind} ${a.target}`),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
     });
-    if (!this._staged.rules.length) {
-      html += `<div class="row muted">尚無規則——按「＋ 新增規則」開始。</div>`;
+    let html = `<div class="fbar">
+      <input data-act="q" value="${esc(this._q)}" placeholder="-filter：規則名稱／感測器／動作…">
+      <select data-act="fstate">
+        <option value="all"${this._fstate === "all" ? " selected" : ""}>全部狀態</option>
+        <option value="on"${this._fstate === "on" ? " selected" : ""}>已啟用</option>
+        <option value="off"${this._fstate === "off" ? " selected" : ""}>已停用</option>
+      </select>
+      <span class="count">${list.length} / ${this._staged.rules.length} 條規則</span>
+      <button data-act="dry-run" class="btn sec">Dry-run</button>
+      <button data-act="add-rule" class="btn">＋ 新增規則</button>
+    </div>`;
+    html += `<table class="ft"><thead><tr><th>#</th><th></th><th></th><th>規則</th><th>條件（AND／OR）</th><th>Cooldown</th><th>動作</th><th>最近命中</th><th>計數</th><th></th></tr></thead><tbody>`;
+    list.forEach((r) => {
+      const i = this._staged.rules.indexOf(r);
+      const open = this._openRule === r._seq;
+      const hit = this._hitIds && this._hitIds.has(r.id);
+      const conds = r.conditions
+        .map(
+          (c) =>
+            `<span class="cond"><span>${esc(c.sensor)}</span> <span class="op">${esc(c.op)}</span> <span class="thr">${esc(c.threshold_id || c.value)}</span></span>`
+        )
+        .join(` <span class="and">${r.logic === "ALL" ? "AND" : "OR"}</span> `);
+      const acts = r.actions.length
+        ? r.actions
+            .map((a) => {
+              const k = a.kind === "cover_open" ? "open" : a.kind === "cover_close" ? "close" : "stop";
+              const lbl = k === "open" ? "開" : k === "close" ? "閉" : "停";
+              return `<span class="badge ${k}">${lbl}</span>` + (this._actuation ? `<span class="audit">${esc(a.target)}</span>` : `<span class="audit">僅記錄</span>`);
+            })
+            .join(" ")
+        : `<span class="audit">—</span>`;
+      const rt = this._runtime[r.id] || {};
+      html += `<tr class="${hit ? "tr-hit " : ""}${r.enabled ? "" : "tr-off"}" data-act="rule-head" data-i="${i}" draggable="true">
+        <td class="audit">${i + 1}</td>
+        <td class="grip">⠿</td>
+        <td><label class="sw"><input type="checkbox" data-act="row-on" data-i="${i}"${r.enabled ? " checked" : ""}><span class="tr"></span></label></td>
+        <td class="nm" data-act="row-open" data-i="${i}">${esc(r.name || "（未命名）")}</td>
+        <td>${conds || `<span class="audit">—</span>`}</td>
+        <td class="audit">${esc(r.cooldown)}s</td>
+        <td>${acts}</td>
+        <td class="audit">${this._fmtFired(rt.last_fired)}</td>
+        <td class="audit">${rt.fired_count || 0}</td>
+        <td><button data-act="rule-del" data-i="${i}" class="btn danger">刪除</button></td>
+      </tr>`;
+      if (open) html += `<tr class="detail"><td colspan="10">${this._renderRuleEditor(r, i)}</td></tr>`;
+    });
+    if (!list.length) {
+      html += `<tr><td colspan="10" class="muted" style="padding:10px">尚無符合的規則——按「＋ 新增規則」開始或調整篩選。</td></tr>`;
     }
-    html += `</div>`;
-    if (this._testHits) {
-      html += `<div class="sec"><h3>Dry-run 結果</h3>`;
-      if (!this._testHits.length) html += `<div class="row muted">無命中。</div>`;
-      this._testHits.forEach((h) => (html += `<div class="hit">${esc(fmtHit(h))}</div>`));
-      html += `</div>`;
-    }
+    html += `</tbody></table>`;
     return html;
   }
 
@@ -523,6 +614,31 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
           break;
         case "reload":
           node.addEventListener("click", () => this._loadEntries());
+          break;
+        case "q":
+          node.addEventListener("input", () => {
+            this._q = node.value;
+            this._refocusQ = true;
+            this._render();
+          });
+          break;
+        case "fstate":
+          node.addEventListener("change", () => {
+            this._fstate = node.value;
+            this._render();
+          });
+          break;
+        case "row-open":
+          node.addEventListener("click", () => {
+            this._openRule = this._openRule === rule()._seq ? null : rule()._seq;
+            this._render();
+          });
+          break;
+        case "row-on":
+          node.addEventListener("change", () => {
+            rule().enabled = node.checked;
+            this._markDirty();
+          });
           break;
         case "save":
           node.addEventListener("click", () => this._save());

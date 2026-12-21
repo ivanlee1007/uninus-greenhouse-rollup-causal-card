@@ -100,9 +100,10 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
   getCardSize() {
     return 8;
   }
-  static getConfigElement() {
-    return document.createElement("div");
-  }
+  // NO getConfigElement: a visual-editor element would make the card picker
+  // open a (broken, unregistered) editor panel and stall the add flow. The
+  // entry is selected on-card instead (header dropdown), so the picker can
+  // add this card directly.
   static getStubConfig() {
     return getStubRulesConfig();
   }

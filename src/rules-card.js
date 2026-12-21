@@ -144,7 +144,9 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
 
   get _entryId() {
     if (this._config.entry_id) return this._config.entry_id;
-    if (this._entries && this._entries.length === 1) return this._entries[0].entry_id;
+    // Default to the first entry so a multi-entry dashboard is never in a
+    // dead "nothing selected" state; the picker can still switch.
+    if (this._entries && this._entries.length) return this._entries[0].entry_id;
     return "";
   }
 
@@ -520,7 +522,7 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
           node.addEventListener("click", () => this._dryRun());
           break;
         case "reload":
-          node.addEventListener("click", () => this._loadState());
+          node.addEventListener("click", () => this._loadEntries());
           break;
         case "save":
           node.addEventListener("click", () => this._save());

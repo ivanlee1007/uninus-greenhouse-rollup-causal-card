@@ -486,34 +486,40 @@ export class UninusGreenhouseRollupCausalRulesCard extends HTMLElement {
   }
 
   _renderThresholdsTab() {
-    let html = `<div class="sec"><h3>自訂門檻值（可增刪）<span style="flex:1"></span><button data-act="add-threshold" class="btn">＋ 新增門檻值</button></h3>`;
+    // Custom thresholds: dense inline-edit table (design A).
+    let html = `<div class="sec"><h3>自訂門檻值（內列直接編輯）<span style="flex:1"></span><button data-act="add-threshold" class="btn">＋ 新增門檻值</button></h3>`;
+    html += `<table class="ft"><thead><tr><th>#</th><th>名稱</th><th>單位</th><th>值</th><th>最小</th><th>最大</th><th>Step</th><th></th></tr></thead><tbody>`;
     this._staged.thresholds.forEach((t, i) => {
-      html += `<div class="row">
-        <input class="txt" data-act="th-name" data-i="${i}" value="${esc(t.name)}" placeholder="名稱">
-        <input class="txt" style="width:70px" data-act="th-unit" data-i="${i}" value="${esc(t.unit)}" placeholder="單位">
-        <input class="num" type="number" step="any" data-act="th-value" data-i="${i}" value="${esc(t.value)}" title="值">
-        <input class="num" type="number" step="any" data-act="th-min" data-i="${i}" value="${esc(t.min)}" title="最小">
-        <input class="num" type="number" step="any" data-act="th-max" data-i="${i}" value="${esc(t.max)}" title="最大">
-        <input class="num" type="number" step="any" data-act="th-step" data-i="${i}" value="${esc(t.step)}" title="step">
-        <button data-act="th-del" data-i="${i}" class="btn danger">刪除</button>
-      </div>`;
+      html += `<tr>
+        <td class="audit">${i + 1}</td>
+        <td><input style="width:150px" data-act="th-name" data-i="${i}" value="${esc(t.name)}" placeholder="名稱"></td>
+        <td><input style="width:64px" data-act="th-unit" data-i="${i}" value="${esc(t.unit)}" placeholder="單位"></td>
+        <td><input class="num" type="number" step="any" data-act="th-value" data-i="${i}" value="${esc(t.value)}"></td>
+        <td><input class="num" type="number" step="any" data-act="th-min" data-i="${i}" value="${esc(t.min)}"></td>
+        <td><input class="num" type="number" step="any" data-act="th-max" data-i="${i}" value="${esc(t.max)}"></td>
+        <td><input class="num" type="number" step="any" data-act="th-step" data-i="${i}" value="${esc(t.step)}"></td>
+        <td><button data-act="th-del" data-i="${i}" class="btn danger">刪除</button></td>
+      </tr>`;
     });
     if (!this._staged.thresholds.length) {
-      html += `<div class="row muted">尚無自訂門檻值。</div>`;
+      html += `<tr><td colspan="8" class="muted" style="padding:10px">尚無自訂門檻值——按「＋ 新增門檻值」開始。</td></tr>`;
     }
-    html += `</div>`;
-    html += `<div class="sec"><h3>內建裁決門檻值（可直接編輯值）</h3>`;
+    html += `</tbody></table></div>`;
+    // Built-in verdict thresholds: ids read-only, values editable inline.
+    html += `<div class="sec"><h3>內建裁決門檻值（值可直接編輯）<span style="flex:1"></span><span class="muted">值寫入走各門檻的 number entity（options 為單一來源、服務端 clamp）；裁決邏輯即時生效</span></h3>`;
+    html += `<table class="ft"><thead><tr><th>#</th><th>ID</th><th>單位</th><th>範圍</th><th>值</th><th>number entity</th></tr></thead><tbody>`;
     this._builtins.forEach((b, i) => {
-      const range =
-        b.min != null && b.max != null ? `${b.min}～${b.max}${b.unit || ""}` : "";
-      html += `<div class="row">
-        <code>${esc(b.id)}</code>
-        <span class="muted">${esc(b.unit || "")}${range ? "　範圍 " + esc(range) : ""}</span>
-        <span style="flex:1"></span>
-        <input class="num" type="number" step="any" data-act="bi-value" data-i="${i}" value="${b.value == null ? "" : esc(b.value)}" placeholder="unknown" ${b.entity_id ? "" : "disabled"}>
-      </div>`;
+      const range = b.min != null && b.max != null ? `${b.min}～${b.max}` : "—";
+      html += `<tr>
+        <td class="audit">${i + 1}</td>
+        <td>${esc(b.id)}</td>
+        <td class="audit">${esc(b.unit || "")}</td>
+        <td class="audit">${esc(range)}</td>
+        <td><input class="num" type="number" step="any" data-act="bi-value" data-i="${i}" value="${b.value == null ? "" : esc(b.value)}" placeholder="unknown" ${b.entity_id ? "" : "disabled"}></td>
+        <td class="audit">${esc(b.entity_id || "—")}</td>
+      </tr>`;
     });
-    html += `<div class="row muted">值寫入走各門檻的 number entity（options 為單一來源、服務端 clamp）；裁決邏輯即時生效。</div></div>`;
+    html += `</tbody></table></div>`;
     return html;
   }
 

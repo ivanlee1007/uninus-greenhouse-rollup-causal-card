@@ -1168,6 +1168,11 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       }
       engBlock = '<div class="d-body">引擎規則（驅動）：</div>' + rulesHtml +
         (eng.faults.length ? '<div class="d-body">群組故障：<b>' + esc(eng.faults.join("；")) + "</b></div>" : "");
+      if (eng.demand) {
+        const d = eng.demand;
+        engBlock += '<div class="d-body">共用需求：<b>' + (d.aggregate === "on" ? "ON" : "OFF") + "</b> · " + (d.armed ? "已武裝" : "未武裝") + (d.gated ? " · 閘門關（D5／自動控制未開）" : "") +
+          (d.members && d.members.length ? " · 成員：" + d.members.map((m) => esc(m.rule) + (m.matched ? "（持守）" : "（釋放）")).join("、") : "") + "</div>";
+      }
       if (eng.lastDrive) {
         engBlock += '<div class="d-body">引擎最後驅動：<b>' + esc(eng.lastDrive.group) + " · " + esc(eng.lastDrive.rule) + "</b> · " + esc(eng.lastDrive.t) +
           " · 命中條件 " + esc(eng.lastDrive.matchedConditions) + " · " + esc(eng.lastDrive.actions) +

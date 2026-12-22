@@ -660,6 +660,7 @@ export function detectEngine(states) {
   const summaries = [];
   const feeds = [];
   const faults = [];
+  const demands = [];
   for (const eid of Object.keys(states || {})) {
     const s = states[eid];
     const a = s && s.attributes;
@@ -672,9 +673,11 @@ export function detectEngine(states) {
       feeds.push({ id: eid, a });
     } else if (eid.startsWith("binary_sensor.") && Array.isArray(a.faults)) {
       faults.push({ id: eid, st: typeof s.state === "string" ? s.state : "", a });
+    } else if (a.target && typeof a.demand_on === "boolean" && typeof a.armed === "boolean" && Array.isArray(a.members)) {
+      demands.push({ id: eid, st: typeof s.state === "string" ? s.state : "", a });
     }
   }
-  return { results, summaries, feeds, faults };
+  return { results, summaries, feeds, faults, demands };
 }
 
 function isNoReading(v) {
@@ -798,14 +801,20 @@ export function attachEngine(vm, states) {
   }
   feed.sort((a, b) => (b.ts || 0) - (a.ts || 0));
   const max = (vm.cfg && vm.cfg.feed_max) || 3;
+  const demandByTarget = new Map((engine.demands || []).map((d) => [d.a.target, d.a]));
   for (const r of vm.rollups || []) {
     const rules = matchEngineRules(r, engine);
-    if (!rules.length && !engineLastDrive(records, r.id)) continue;
+    const rawDemand = demandByTarget.get(r.id) || null;
+    const demand = rawDemand
+      ? { aggregate: rawDemand.demand_on ? "on" : "off", armed: !!rawDemand.armed, gated: !!rawDemand.gated, group: rawDemand.group || "", members: rawDemand.members || [] }
+      : null;
+    if (!rules.length && !engineLastDrive(records, r.id) && !demand) continue;
     const faults = [...new Set(rules.flatMap((x) => x.faults || []))];
-    byRollup[r.key] = { rules, faults, lastDrive: engineLastDrive(records, r.id) };
+    byRollup[r.key] = { rules, faults, lastDrive: engineLastDrive(records, r.id), demand };
   }
   vm.engine = {
-    present: !!(engine.results.length || engine.summaries.length || engine.feeds.length || engine.faults.length),
+    present: !!(engine.results.length || engine.summaries.length || engine.feeds.length || engine.faults.length || engine.demands.length),
+    demands: Object.fromEntries([...demandByTarget.entries()].map(([target, a]) => [target, { aggregate: a.demand_on ? "on" : "off", armed: !!a.armed, gated: !!a.gated, group: a.group || "", members: a.members || [] }])),
     byRollup,
     feed: feed.slice(0, max),
     feedEntity: feedSensor ? feedSensor.id : null,

@@ -465,3 +465,24 @@ test("attachEngine without engine sensors: present=false, self path unchanged", 
   assert.deepEqual(vm.engine.feed, []);
   assert.equal(vm.engine.feedEntity, null);
 });
+
+
+test("detectEngine: demand sensors bucketed by target/demand_on/armed/members fingerprint", () => {
+  const d = detectEngine({
+    "sensor.cover_x_gong_yong_xu_qiu": { state: "on", attributes: { target: "cover.dong_shang_juan_yang", demand_on: true, armed: true, gated: false, members: [{ rule_id: "r1", rule: "強風共用需求開", matched: true }] } },
+    "sensor.plain": { state: "25", attributes: {} },
+  });
+  assert.equal(d.demands.length, 1);
+  assert.equal(d.demands[0].a.target, "cover.dong_shang_juan_yang");
+});
+
+test("attachEngine: demand row attaches to the matching roll-up slot", () => {
+  const states = { ...fakeStates(),
+    "sensor.demand_east": { state: "on", attributes: { target: "cover.dong_shang_juan_yang", group_id: "g1", group: "共用需求測試", demand_on: true, armed: true, gated: false, members: [{ rule_id: "r1", rule: "強風共用需求開", matched: true }] } } };
+  const vm = resolveRollup({ states }, {});
+  const east = vm.rollups.find((r) => r.id === "cover.dong_shang_juan_yang");
+  assert.equal(vm.engine.present, true);
+  assert.equal(vm.engine.demands["cover.dong_shang_juan_yang"].aggregate, "on");
+  assert.equal(vm.engine.byRollup[east.key].demand.aggregate, "on");
+  assert.equal(vm.engine.byRollup[east.key].demand.armed, true);
+});

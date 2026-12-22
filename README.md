@@ -84,15 +84,3 @@ npm run build   # esbuild → uninus-greenhouse-rollup-causal-card.js
 ## 授權
 
 MIT
-
-## 規則編輯器卡片（v0.19.0，M8.2）
-
-第二種卡片型別 `uninus-greenhouse-rollup-causal-rules-card`（管理卡，非顯示卡）：
-
-- 選 integration entry（單 entry 自動帶入；多 entry 卡上切換）
-- **門檻值區**：自訂門檻值增刪（名稱／單位／值／min／max／step）；內建裁決六鍵列為唯讀參考（`builtin:<key>`，寫入走其 number entity／OptionsFlow）
-- **規則鏈區**：拖曳排序（HTML5 DnD）、逐條展開編輯——名稱／啟用／all|any／cooldown／條件（感測器 entity picker＋運算子＋門檻值引用或直接值）／驅動動作（僅 D5 開關開時可加）
-- **D5 驅動開關**：卡上直接切換（走 OptionsFlow，預設關＝純判斷）
-- **Dry-run**：以當前 stages 規則跑 `rules_test`，顯示命中與「將執行」動作
-- **儲存**：`thresholds_save`＋`rules_save` 整份原子寫；用戶端先行驗證（validateStaged）
-- 規則模型純邏輯在 `src/rules-model.js`（13 項單元測試；總計 46）

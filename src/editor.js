@@ -335,9 +335,9 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
 
   _secTh() {
     const th = this._config.th || {};
-    const ths = this._section("門檻（input_number）");
+    const ths = this._section("門檻（input_number / number）");
     for (const [key, label] of TH_FIELDS) {
-      ths.appendChild(this._picker(label, th[key], (v) => this._fire({ th: { ...th, [key]: v } }), ["input_number"]));
+      ths.appendChild(this._picker(label, th[key], (v) => this._fire({ th: { ...th, [key]: v } }), ["input_number", "number"]));
     }
     return ths;
   }

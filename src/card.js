@@ -470,14 +470,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     }
     const vm = resolveRollup(this._hass, this._config);
     this._vm = vm;
-    // M5 dual-run comparison: card-self-computed vs integration verdicts.
-    // Render runs several×/s — log only when the mismatch set changes.
-    const mm = (vm.integrated && vm.integrated.mismatches) || [];
-    const mmSig = JSON.stringify(mm);
-    if (mmSig !== this._mmSig) {
-      this._mmSig = mmSig;
-      if (mm.length) console.warn("[uninus-rollup-causal] dual-run verdict drift (card vs integration):", mm);
-    }
     const level = this._config.level;
     this._cardEl.className = "causal-card " + this._resolveThemeClass();
     this._cardEl.innerHTML =
@@ -655,10 +647,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
 
   _verdict(vm, level) {
     const one = (lv) => {
-      // M5: integration verdict when matched (the integration is the parity
-      // anchor); self-computed otherwise. Same {st, head, pills, sub} shape.
-      const iv = vm.integrated && vm.integrated.verdictsByLevel ? vm.integrated.verdictsByLevel[lv] : null;
-      const v = iv || computeVerdict(lv, vm);
+      const v = computeVerdict(lv, vm);
       const ico = v.st === "blocked" ? "⛔" : v.st === "partial" ? "⚠" : "✅";
       const cls = v.st === "ok" ? "ok" : v.st === "partial" ? "partial" : "";
       const tag = level === "both" ? '<span class="v-tag">' + (lv === "up" ? "上捲揚" : "下捲揚") + "</span>" : "";
@@ -671,7 +660,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   _provBadge(p, extra) {
     const a = extra ? " " + extra : "";
     if (p === "inferred") return '<tspan fill="var(--primary)"' + a + ">推定</tspan>";
-    if (p === "fact") return '<tspan fill="var(--amber)"' + a + ">事實</tspan>";
     return '<tspan fill="var(--sec)"' + a + ">無法推定</tspan>";
   }
 
@@ -1134,11 +1122,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     if (!this._selRollup) return "";
     const c = (vm.rollups || []).find((x) => x.key === this._selRollup);
     if (!c) return "";
-    // M5: per-roll-up integration reasons when matched (same [{k, cls, txt}]
-    // shape — ported 1:1); self-computed sideReasons otherwise.
-    const ir = vm.integrated && vm.integrated.byRollup ? vm.integrated.byRollup[this._selRollup] : null;
-    const gs = (ir && ir.verdict && ir.verdict.reasons) || sideReasons(c.level, c.side, vm);
-    const provChip = c.prov === "inferred" ? '<span class="inf-badge">推定</span>' : c.prov === "fact" ? '<span class="fact-badge">事實</span>' : "";
+    const gs = sideReasons(c.level, c.side, vm);
+    const provChip = c.prov === "inferred" ? '<span class="inf-badge">推定</span>' : "";
     const stateChip = c.state === "open" ? '<span class="chip ok">已開啟</span>' : c.state === "closed" ? '<span class="chip">已關閉</span>' : '<span class="chip">' + esc(c.state) + "</span>";
     const tag = level === "both" ? '<span class="chip">' + (c.level === "up" ? "上捲揚" : "下捲揚") + "</span>" : "";
     const inner =
@@ -1147,9 +1132,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       (c.changed ? '<span class="chip">狀態變更 ' + esc(c.changed) + "</span>" : "") + provChip + "</div>" +
       '<div class="d-body">此側開啟閘門：</div><div class="chips">' +
       gs.map((g) => '<span class="chip ' + g.cls + '">' + (g.cls === "ok" ? "✓" : g.cls === "no" ? "✗" : "⚠") + " " + esc(g.k) + " " + esc(g.txt) + "</span>").join("") + "</div>" +
-      // M5: the last-action line follows the provenance value (fact / inferred
-      // / unknown) instead of always asserting 無法推定.
-      '<div class="d-body">最後動作：<b>' + (c.prov === "fact" ? "事實" : c.prov === "inferred" ? "推定" : "無法推定") + "</b> — " + esc(c.provNote) + "</div>";
+      '<div class="d-body">最後動作：<b>' + (c.prov === "inferred" ? "推定" : "無法推定") + "</b> — " + esc(c.provNote) + "</div>";
     return '<div class="detail show">' + inner + "</div>";
   }
 
@@ -1194,15 +1177,11 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // stay per-side (sideReasons): roll-ups on one face correctly share them.
     const c = (vm.rollups || []).find((x) => x.key === rollupKey);
     if (!c) return "";
-    // M5: per-roll-up integration reasons when matched (same [{k, cls, txt}]
-    // shape — ported 1:1); self-computed sideReasons otherwise. Gates stay
-    // per-side: roll-ups on one face correctly share them.
-    const ir = vm.integrated && vm.integrated.byRollup ? vm.integrated.byRollup[rollupKey] : null;
-    const chips = ((ir && ir.verdict && ir.verdict.reasons) || sideReasons(c.level, c.side, vm)).map((rr) =>
+    const chips = sideReasons(c.level, c.side, vm).map((rr) =>
       '<span class="chip ' + rr.cls + '">' + (rr.cls === "ok" ? "✓ " : rr.cls === "no" ? "✗ " : "⚠ ") + esc(rr.k) + " " + esc(rr.txt) + "</span>"
     ).join("");
     const tag = this._config.level === "both" ? '<span class="tip-lv">' + (c.level === "up" ? "上" : "下") + "</span>" : "";
-    const provTxt = c.prov === "fact" ? "事實" : c.prov === "inferred" ? "推定" : "無法推定";
+    const provTxt = c.prov === "inferred" ? "推定" : "無法推定";
     return '<div class="tip-blk"><div class="tip-hd">' + esc(c.name) + tag +
       '<span class="tip-pos">' + (c.pos === null ? "—" : c.pos + "%") + "</span>" +
       '<span class="tip-st">' + (c.state === "open" ? "已開啟" : c.state === "closed" ? "已關閉" : esc(c.state)) + "</span></div>" +
@@ -1211,10 +1190,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   }
 
   _feed(vm, level) {
-    // M5: when the integration's causal-feed sensor is connected, vm.feed
-    // already holds fact records (inf=false, no 推定 badge) — the drawer's
-    // subtitle and empty state switch to fact wording.
-    const fact = !!(vm.integrated && vm.integrated.feedEntity);
     const items = level === "both"
       ? [...(vm.feed.up || []), ...(vm.feed.down || [])].sort((a, b) => (a.t < b.t ? 1 : -1))
       : vm.feed[level] || [];
@@ -1225,10 +1200,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     );
     const body = rows.length
       ? rows.join("")
-      : fact
-        ? '<div class="feed-row"><span class="f-t">—</span><span><span class="f-a">尚無因果記錄</span><span class="f-n">整合溯源已接通·cover 動作發生時即記錄於此（事實）</span></span></div>'
-        : '<div class="feed-row"><span class="f-t">—</span><span><span class="f-a">無最近觸發記錄</span><span class="f-n">feed 為 best-effort（僅最近觸發時間）· 待迭代</span></span></div>';
-    const sub = fact ? "因果記錄＝事實" : "觸發時間＝事實；關聯＝推定";
+      : '<div class="feed-row"><span class="f-t">—</span><span><span class="f-a">無最近觸發記錄</span><span class="f-n">feed 為 best-effort（僅最近觸發時間）· 待迭代</span></span></div>';
+    const sub = "觸發時間＝事實；關聯＝推定";
     return (
       '<details class="drawer" data-drawer="feed"' + (this._feedOpen ? " open" : "") + '><summary><span>最近動作</span><span class="d-sub">' + sub + '</span><span class="chev" aria-hidden="true"></span></summary><div class="feed">' + body + "</div></details>"
     );

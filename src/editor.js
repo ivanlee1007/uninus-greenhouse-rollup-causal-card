@@ -123,6 +123,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     EDIT_STATE.mode = false;
     EDIT_STATE.locked = false;
     EDIT_STATE.feedOpen = false;
+    EDIT_STATE.engineFeedOpen = false;
     EDIT_STATE.rulesOpen = false;
     EDIT_STATE.selRollup = null;
     if (this._onLayout) {

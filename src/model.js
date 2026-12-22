@@ -25,7 +25,7 @@ export const SIDES = Object.freeze(["北", "東", "南", "西"]);
 // resume the same state. The editor resets this when the dialog closes (its
 // disconnectedCallback). Deliberately NOT part of the saved card config — it is
 // transient session state, and dashboard cards never read or write it.
-export const EDIT_STATE = { mode: false, locked: false, feedOpen: false, rulesOpen: false, selRollup: null };
+export const EDIT_STATE = { mode: false, locked: false, feedOpen: false, engineFeedOpen: false, rulesOpen: false, selRollup: null };
 
 // Opening guard per side (which wind directions put a side "into the wind").
 export const TRIOS = Object.freeze({

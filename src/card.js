@@ -330,6 +330,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._locked = EDIT_STATE.locked; // freeze chip positions
     this._feedOpen = false; // recent-action drawer open/closed — persisted across re-renders
     this._rulesOpen = false; // rules drawer open/closed
+    this._engineFeedOpen = false; // engine-hit drawer open/closed — persisted across re-renders
     this._dragging = false; // a chip drag is in progress — suppresses hass re-renders
     this._restored = false; // whether this editor instance has resumed EDIT_STATE view state
     const root = this.attachShadow({ mode: "open" });
@@ -458,6 +459,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       // clobber the resumed state.
       this._feedOpen = EDIT_STATE.feedOpen;
       this._rulesOpen = EDIT_STATE.rulesOpen;
+      this._engineFeedOpen = EDIT_STATE.engineFeedOpen;
       this._selRollup = EDIT_STATE.selRollup;
       this._restored = true;
     } else {
@@ -468,12 +470,15 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       const prevRules = this._cardEl.querySelector('[data-drawer="rules"]');
       if (prevFeed) this._feedOpen = prevFeed.open;
       if (prevRules) this._rulesOpen = prevRules.open;
+      const prevEngine = this._cardEl.querySelector('[data-drawer="engine-feed"]');
+      if (prevEngine) this._engineFeedOpen = prevEngine.open;
     }
     // Write editor-scoped view state back to EDIT_STATE so a re-created preview
     // card can resume it (above). Dashboard cards (inEditor false) never touch it.
     if (inEditor) {
       EDIT_STATE.feedOpen = this._feedOpen;
       EDIT_STATE.rulesOpen = this._rulesOpen;
+      EDIT_STATE.engineFeedOpen = this._engineFeedOpen;
       EDIT_STATE.selRollup = this._selRollup;
     }
     const vm = resolveRollup(this._hass, this._config);
@@ -557,6 +562,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         d.addEventListener("toggle", () => {
           if (d.dataset.drawer === "feed") EDIT_STATE.feedOpen = d.open;
           else if (d.dataset.drawer === "rules") EDIT_STATE.rulesOpen = d.open;
+          else if (d.dataset.drawer === "engine-feed") EDIT_STATE.engineFeedOpen = d.open;
         });
       });
     }
@@ -1278,7 +1284,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     ).join("");
     const body = rows || '<div class="feed-row"><span class="f-t">—</span><span><span class="f-a">' + (eng.feedEntity ? "尚無命中記錄" : "未偵測到引擎動態感測器") + "</span></div>";
     const sub = eng.actuationEnabled === false ? "僅記錄（D5 關）" : "驅動開啟 · 命中記錄，非動作來源證明";
-    return '<details class="drawer" data-drawer="engine-feed"><summary><span>引擎命中記錄</span><span class="d-sub">' + sub + '</span><span class="chev" aria-hidden="true"></span></summary><div class="feed">' + body + "</div></details>";
+    return '<details class="drawer" data-drawer="engine-feed"' + (this._engineFeedOpen ? " open" : "") + '><summary><span>引擎命中記錄</span><span class="d-sub">' + sub + '</span><span class="chev" aria-hidden="true"></span></summary><div class="feed">' + body + "</div></details>";
   }
 
   _rules(level) {

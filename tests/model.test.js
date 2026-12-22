@@ -15,6 +15,12 @@ import {
   TRIOS,
   WIND_CLOSE_MAP,
   DEFAULT_CONFIG,
+  detectEngine,
+  engineConditionChips,
+  matchEngineRules,
+  engineFeedItem,
+  attachEngine,
+  fmtEpochTime,
 } from "../src/model.js";
 
 // A fake hass.states mirroring the researched 靜安溫室 snapshot (2026-12-18 21:45).
@@ -291,4 +297,171 @@ test("computeVerdict: down windward + UNSET s1 wind threshold → guard na, NOT 
 test("normalizeConfig: explicit EMPTY zones array → zero stations; absent zones → defaults", () => {
   assert.equal(normalizeConfig({ zones: [] }).zones.length, 0); // explicit empty honored
   assert.equal(normalizeConfig({}).zones.length, 3); // absent → 靜安 defaults
+});
+
+// ---- Engine layer (v0.25.0): rule-engine sensors, read-only fingerprint ----
+function engineResultState(over = {}) {
+  return {
+    state: over.state !== undefined ? over.state : "match",
+    attributes: {
+      rule_id: over.rule_id !== undefined ? over.rule_id : "r-east",
+      group_id: over.group_id !== undefined ? over.group_id : "g1",
+      group: over.group !== undefined ? over.group : "捲揚測試",
+      lane: over.lane !== undefined ? over.lane : "control",
+      trigger: "level",
+      cooldown: 0,
+      matched: over.matched !== undefined ? over.matched : true,
+      conditions: over.conditions !== undefined ? over.conditions : [
+        { kind: "compare", sensor: "sensor.wind", op: "ge", target_kind: "threshold", target: { threshold_id: "th_wind" }, resolved: 10, current: "12", matched: true },
+        { kind: "state", sensor: "sensor.wind_dir", op: "eq", value: "東", current: "東", matched: true },
+      ],
+      actions: over.actions !== undefined ? over.actions : [{ kind: "cover_close", target: "cover.dong_shang_juan_yang", service: "", event_type: "", data: {}, delay_after: 0, on_failure: "stop" }],
+      last_fired: over.last_fired !== undefined ? over.last_fired : 1797929067.15,
+      fired_count: over.fired_count !== undefined ? over.fired_count : 1,
+      actuation_enabled: over.actuation_enabled !== undefined ? over.actuation_enabled : true,
+      rule: { id: "r-east", name: "上強風關閉-east", enabled: true, trigger: "level", cooldown: 0, duration_seconds: 0, max_runtime_seconds: 0 },
+      friendly_name: "上強風關閉-east",
+    },
+  };
+}
+
+function engineSummaryState(over = {}) {
+  return {
+    state: over.state !== undefined ? over.state : "1/2",
+    attributes: {
+      group_id: over.group_id !== undefined ? over.group_id : "g1",
+      name: over.name !== undefined ? over.name : "捲揚測試",
+      enabled: true,
+      auto_master: over.auto_master !== undefined ? over.auto_master : true,
+      rules: over.rules !== undefined ? over.rules : [
+        { id: "r-east", name: "上強風關閉-east", enabled: true, lane: "control", trigger: "level", matched: true, last_fired: 1797929067.15, fired_count: 1 },
+        { id: "r-north", name: "上強風關閉-north", enabled: true, lane: "control", trigger: "level", matched: false, last_fired: null, fired_count: 0 },
+      ],
+      matched: 1,
+      enabled_count: 2,
+      referenced_sensors: ["sensor.wind"],
+      faults: over.faults !== undefined ? over.faults : [],
+      actuation_enabled: true,
+      semantics: "dual-lane",
+    },
+  };
+}
+
+function engineFeedState(over = {}) {
+  return {
+    state: over.state !== undefined ? over.state : "捲揚測試·上強風關閉-east",
+    attributes: {
+      recent: over.recent !== undefined ? over.recent : [{
+        ts: 1797929067.15, group_id: "g1", group: "捲揚測試", rule_id: "r-east", rule: "上強風關閉-east",
+        lane: "control", edge: false, cooldown_skipped: false,
+        conditions: [{ kind: "compare", sensor: "sensor.wind", op: "ge", target_kind: "threshold", target: { threshold_id: "th_wind" }, resolved: 10, current: "12", matched: true }],
+        actions: [{ index: 0, kind: "cover_close", target: "cover.dong_shang_juan_yang", status: "executed", detail: "", feedback: "confirmed" }],
+        fired_count: 1,
+      }],
+      record_count: over.record_count !== undefined ? over.record_count : 1,
+      actuation_enabled: over.actuation_enabled !== undefined ? over.actuation_enabled : true,
+      semantics: "dual-lane",
+    },
+  };
+}
+
+function engineFaultState(over = {}) {
+  return {
+    state: over.state !== undefined ? over.state : "off",
+    attributes: { group_id: over.group_id !== undefined ? over.group_id : "g1", faults: over.faults !== undefined ? over.faults : [] },
+  };
+}
+
+test("detectEngine: buckets result/summary/feed/fault by fingerprint, excludes provenance-shaped sensors", () => {
+  const states = {
+    "sensor.r1": engineResultState({}),
+    "sensor.g1": engineSummaryState({}),
+    "sensor.feed": engineFeedState({}),
+    "binary_sensor.fault_g1": engineFaultState({}),
+    "sensor.prov_like": { state: "尚無記錄", attributes: { cover: "cover.x", recent: [], record_count: 0 } },
+    "sensor.plain": { state: "25", attributes: {} },
+  };
+  const d = detectEngine(states);
+  assert.equal(d.results.length, 1);
+  assert.equal(d.summaries.length, 1);
+  assert.equal(d.feeds.length, 1);
+  assert.equal(d.faults.length, 1);
+  assert.equal(d.results[0].id, "sensor.r1");
+  assert.equal(d.faults[0].id, "binary_sensor.fault_g1");
+});
+
+test("engineConditionChips: compare/state/band/no-reading/unresolved mapping", () => {
+  const chips = engineConditionChips([
+    { kind: "compare", sensor: "sensor.wind", op: "ge", resolved: 10, current: "12", matched: true },
+    { kind: "compare", sensor: "sensor.wind", op: "lt", resolved: 6, current: "12", matched: false },
+    { kind: "compare", sensor: "sensor.t", op: "ge", resolved: null, current: "25", matched: false },
+    { kind: "state", sensor: "sensor.rain", op: "eq", value: "下雨中", current: "unavailable", matched: false },
+    { kind: "band", sensor: "sensor.t", zone: "in", low: 20, high: 30, current: "18", computed_zone: "below", matched: false },
+  ]);
+  assert.deepEqual(chips.map((c) => c.cls), ["ok", "no", "wn", "wn", "no"]);
+  assert.ok(chips[0].txt.includes("≥") && chips[0].txt.includes("10") && chips[0].txt.includes("12"));
+  assert.ok(chips[4].txt.includes("below"));
+  assert.equal(chips[0].k, "sensor.wind");
+});
+
+test("fmtEpochTime: epoch float -> HH:MM in local time", () => {
+  const ts = 1797929067.15;
+  const d = new Date(ts * 1000);
+  const expected = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  assert.equal(fmtEpochTime(ts), expected);
+  assert.equal(fmtEpochTime(null), "");
+  assert.equal(fmtEpochTime("garbage"), "");
+});
+
+test("matchEngineRules: cover-kind + target only, enriched, matched-first sort", () => {
+  const engine = detectEngine({
+    "sensor.r1": engineResultState({ rule_id: "r-east", matched: true, last_fired: 100 }),
+    "sensor.r2": engineResultState({ rule_id: "r-north", state: "no_match", matched: false, last_fired: null, conditions: [], actions: [{ kind: "cover_close", target: "cover.bei_shang_juan_yang" }] }),
+    "sensor.r3": engineResultState({ rule_id: "r-dev", actions: [{ kind: "device_turn_on", target: "input_boolean.x" }] }),
+    "sensor.g1": engineSummaryState({}),
+  });
+  const rules = matchEngineRules({ id: "cover.dong_shang_juan_yang", side: "東", level: "up" }, engine);
+  assert.equal(rules.length, 1);
+  assert.equal(rules[0].id, "r-east");
+  assert.equal(rules[0].group, "捲揚測試");
+  assert.equal(rules[0].autoMaster, true);
+  assert.equal(rules[0].lastFired, 100);
+  assert.deepEqual(matchEngineRules({ id: "cover.unknown", side: "東", level: "up" }, engine), []);
+});
+
+test("engineFeedItem: epoch ts, executed+confirmed, cooldown prefix, judgment no-actions", () => {
+  const item = engineFeedItem({
+    ts: 1797929067.15, group: "捲揚測試", rule: "上強風關閉-east", lane: "control", cooldown_skipped: false,
+    conditions: [{ matched: true }, { matched: true }],
+    actions: [{ kind: "cover_close", target: "cover.dong_shang_juan_yang", status: "executed", feedback: "confirmed" }],
+  });
+  assert.equal(item.engine, true);
+  assert.equal(item.t, fmtEpochTime(1797929067.15));
+  assert.ok(item.n.includes("cover_close") && item.n.includes("已執行") && item.n.includes("已確認"));
+  const skipped = engineFeedItem({ ts: 1797929067.15, group: "G", rule: "R", lane: "control", cooldown_skipped: true, conditions: [], actions: [] });
+  assert.ok(skipped.n.startsWith("冷卻跳過"));
+  const judgment = engineFeedItem({ ts: 1797929067.15, group: "G", rule: "R", lane: "judgment", cooldown_skipped: false, conditions: [], actions: [] });
+  assert.ok(judgment.n.includes("無動作"));
+  assert.equal(engineFeedItem(null), null);
+});
+
+test("attachEngine via resolveRollup: fills vm.engine, filters feed to card covers, leaves prov/feed alone", () => {
+  const states = { ...fakeStates(), "sensor.r1": engineResultState({}), "sensor.g1": engineSummaryState({}), "sensor.feed": engineFeedState({}) };
+  const vm = resolveRollup({ states }, {});
+  assert.equal(vm.engine.present, true);
+  const east = vm.rollups.find((r) => r.id === "cover.dong_shang_juan_yang");
+  assert.equal(vm.engine.byRollup[east.key].rules.length, 1);
+  assert.equal(vm.engine.byRollup[east.key].lastDrive.rule, "上強風關閉-east");
+  assert.equal(vm.engine.feed.length, 1);
+  assert.equal(vm.engine.feedEntity, "sensor.feed");
+  assert.equal(vm.engine.actuationEnabled, true);
+  assert.equal(east.prov, "unknown"); // engine layer never touches provenance
+});
+
+test("attachEngine without engine sensors: present=false, self path unchanged", () => {
+  const vm = resolveRollup({ states: fakeStates() }, {});
+  assert.equal(vm.engine.present, false);
+  assert.deepEqual(vm.engine.byRollup, {});
+  assert.deepEqual(vm.engine.feed, []);
+  assert.equal(vm.engine.feedEntity, null);
 });

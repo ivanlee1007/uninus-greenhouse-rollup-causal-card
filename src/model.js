@@ -478,10 +478,10 @@ export function resolveRollup(hass, rawConfig) {
   if (snapshotMax) snapshot = fmtLocalStamp(snapshotMax);
 
   const vm = { cfg, level: cfg.level, north_dir: cfg.north_dir, wind: { ms: windMs, dirText: windDirText, dir: windDir }, rain: { text: rainText, raining, boolOn: rainBool === "on", mismatch: rainMismatch }, out: { t: outT, h: outH }, zones, th, covers, rollups, auto, feed, snapshot };
-  // M5: when the companion integration's sensors are present they become the
-  // source for verdict/provenance/feed (per roll-up, self-computed fallback
-  // otherwise). The self-computed pass always ran above, so the dual-run
-  // comparison can detect drift between card and integration.
+  // Attach the engine layer (read-only): when rule-engine sensors are
+  // present they fill vm.engine (drive-side causality only — verdicts and
+  // provenance stay on the self-computed pass above).
+  attachEngine(vm, states);
   return vm;
 }
 
@@ -629,3 +629,188 @@ export function computeVerdict(level, vm) {
 
 // ---- M5: integration source layer (v0.18.0) ----
 //
+
+
+// ---- Engine layer (v0.25.0): rule-engine sensors, read-only ----
+//
+// The rule engine (`uninus_greenhouse_rule_engine`) exposes per-rule result
+// sensors, per-group summary sensors, an entry-level feed sensor and
+// per-group fault sensors. They are detected by attribute fingerprint (no
+// config, no WS), matched to roll-ups by action target only (engine records
+// carry no cover/side/level), and attached as `vm.engine`. This layer never
+// touches verdicts, provenance or the inferred feed: engine records prove
+// a rule fired, not who moved a cover.
+
+const COVER_KINDS = Object.freeze(["cover_open", "cover_close", "cover_stop", "cover_set_position"]);
+const ENGINE_NO_READING = new Set([null, "", "unknown", "unavailable", "none"]);
+const OP_SYMBOL = Object.freeze({ gt: ">", lt: "<", ge: "≥", le: "≤", eq: "=", ne: "≠" });
+
+export function fmtEpochTime(ts) {
+  if (ts === null || ts === undefined || ts === "") return "";
+  const n = typeof ts === "number" ? ts : Number(ts);
+  if (!Number.isFinite(n)) return "";
+  const d = new Date(n * 1000);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (x) => String(x).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function detectEngine(states) {
+  const results = [];
+  const summaries = [];
+  const feeds = [];
+  const faults = [];
+  for (const eid of Object.keys(states || {})) {
+    const s = states[eid];
+    const a = s && s.attributes;
+    if (!a || typeof a !== "object") continue;
+    if (Array.isArray(a.actions) && Array.isArray(a.conditions) && a.actuation_enabled !== undefined) {
+      results.push({ id: eid, st: typeof s.state === "string" ? s.state : "", a });
+    } else if (Array.isArray(a.rules) && a.enabled_count !== undefined) {
+      summaries.push({ id: eid, st: typeof s.state === "string" ? s.state : "", a });
+    } else if (Array.isArray(a.recent) && a.record_count !== undefined && a.actuation_enabled !== undefined && a.semantics !== undefined) {
+      feeds.push({ id: eid, a });
+    } else if (eid.startsWith("binary_sensor.") && Array.isArray(a.faults)) {
+      faults.push({ id: eid, st: typeof s.state === "string" ? s.state : "", a });
+    }
+  }
+  return { results, summaries, feeds, faults };
+}
+
+function isNoReading(v) {
+  return ENGINE_NO_READING.has(v);
+}
+
+export function engineConditionChips(snaps) {
+  const out = [];
+  for (const s of snaps || []) {
+    if (!s || typeof s !== "object") continue;
+    const cur = s.current;
+    if (s.kind === "compare") {
+      const cls = isNoReading(cur) || s.resolved === null || s.resolved === undefined
+        ? "wn"
+        : s.matched ? "ok" : "no";
+      out.push({ k: s.sensor || "", cls, txt: `${OP_SYMBOL[s.op] || s.op || "?"} ${s.resolved ?? "—"} · 現在 ${cur ?? "—"}` });
+    } else if (s.kind === "band") {
+      const cls = isNoReading(cur) || s.low === null || s.low === undefined || s.high === null || s.high === undefined
+        ? "wn"
+        : s.matched ? "ok" : "no";
+      out.push({ k: s.sensor || "", cls, txt: `${s.zone || "?"}（${s.low ?? "—"}–${s.high ?? "—"}，現在 ${cur ?? "—"}，判定 ${s.computed_zone || "?"}）` });
+    } else if (s.kind === "state") {
+      const cls = isNoReading(cur) ? "wn" : s.matched ? "ok" : "no";
+      out.push({ k: s.sensor || "", cls, txt: `${s.op === "ne" ? "≠" : "="} ${s.value ?? "—"} · 現在 ${cur ?? "—"}` });
+    }
+  }
+  return out;
+}
+
+export function matchEngineRules(rollup, engine) {
+  if (!rollup || !rollup.id || !engine) return [];
+  const summaries = new Map((engine.summaries || []).map((s) => [s.a.group_id, s]));
+  const faults = new Map((engine.faults || []).map((f) => [f.a.group_id, f]));
+  const matched = [];
+  for (const r of engine.results || []) {
+    const acts = Array.isArray(r.a.actions) ? r.a.actions : [];
+    if (!acts.some((a) => COVER_KINDS.includes(a.kind) && a.target === rollup.id)) continue;
+    const sum = summaries.get(r.a.group_id);
+    matched.push({
+      id: r.a.rule_id,
+      name: (r.a.rule && r.a.rule.name) || r.a.group || r.a.rule_id || "",
+      group: r.a.group || (sum && sum.a.name) || "",
+      groupId: r.a.group_id,
+      lane: r.a.lane || "",
+      trigger: r.a.trigger || "level",
+      matched: !!r.a.matched,
+      state: r.st,
+      cooldown: Number.isFinite(Number(r.a.cooldown)) ? Number(r.a.cooldown) : 0,
+      lastFired: Number.isFinite(Number(r.a.last_fired)) ? Number(r.a.last_fired) : null,
+      firedCount: Number.isFinite(Number(r.a.fired_count)) ? Number(r.a.fired_count) : 0,
+      actuationEnabled: r.a.actuation_enabled !== undefined ? !!r.a.actuation_enabled : null,
+      autoMaster: sum ? !!sum.a.auto_master : null,
+      enabled: sum ? !!sum.a.enabled : null,
+      durationSeconds: r.a.rule && Number.isFinite(Number(r.a.rule.duration_seconds)) ? Number(r.a.rule.duration_seconds) : 0,
+      maxRuntimeSeconds: r.a.rule && Number.isFinite(Number(r.a.rule.max_runtime_seconds)) ? Number(r.a.rule.max_runtime_seconds) : 0,
+      chips: engineConditionChips(r.a.conditions),
+      actions: acts.map((a) => ({ kind: a.kind, target: a.target, data: a.data || {} })),
+      faults: (faults.get(r.a.group_id) && faults.get(r.a.group_id).a.faults) || [],
+    });
+  }
+  matched.sort((x, y) => (Number(y.matched) - Number(x.matched)) || ((y.lastFired || 0) - (x.lastFired || 0)) || String(x.name).localeCompare(String(y.name)));
+  return matched;
+}
+
+function engineActionText(a) {
+  if (!a) return "";
+  const status = a.status ? `（${a.status === "executed" ? "已執行" : a.status === "failed" ? "失敗" : a.status === "skipped" ? "跳過" : a.status === "record-only" ? "僅記錄" : a.status}）` : "";
+  const feedback = a.feedback === "confirmed" ? " · 已確認" : a.feedback === "unconfirmed" ? " · 未確認" : "";
+  return `${a.kind}${a.target ? " → " + a.target : ""}${status}${feedback}`;
+}
+
+export function engineFeedItem(rec) {
+  if (!rec || typeof rec !== "object") return null;
+  const matched = (rec.conditions || []).filter((c) => c && c.matched).length;
+  const total = (rec.conditions || []).length;
+  const acts = Array.isArray(rec.actions) ? rec.actions : [];
+  const n =
+    (rec.cooldown_skipped ? "冷卻跳過 · " : "") +
+    `命中條件 ${matched}/${total}` +
+    (acts.length ? " · " + acts.map(engineActionText).join("；") : " · 無動作");
+  return {
+    t: fmtEpochTime(rec.ts),
+    a: "引擎 · " + (rec.rule || ""),
+    n,
+    ts: typeof rec.ts === "number" ? rec.ts : Number(rec.ts),
+    engine: true,
+  };
+}
+
+function engineLastDrive(records, coverId) {
+  for (const rec of records || []) {
+    if (!rec || typeof rec !== "object") continue;
+    const acts = Array.isArray(rec.actions) ? rec.actions : [];
+    if (!acts.some((a) => COVER_KINDS.includes(a.kind) && a.target === coverId)) continue;
+    const matched = (rec.conditions || []).filter((c) => c && c.matched).length;
+    return {
+      group: rec.group || "",
+      rule: rec.rule || "",
+      t: fmtEpochTime(rec.ts),
+      matchedConditions: `${matched}/${(rec.conditions || []).length}`,
+      actions: acts.map(engineActionText).join("；"),
+      cooldownSkipped: !!rec.cooldown_skipped,
+      lane: rec.lane || "",
+    };
+  }
+  return null;
+}
+
+export function attachEngine(vm, states) {
+  const engine = detectEngine(states || {});
+  const byRollup = {};
+  const feedSensor = engine.feeds[0] || null;
+  const records = feedSensor && Array.isArray(feedSensor.a.recent) ? feedSensor.a.recent : [];
+  const mine = new Set((vm.rollups || []).map((r) => r.id).filter(Boolean));
+  const feed = [];
+  for (const rec of records) {
+    const acts = rec && Array.isArray(rec.actions) ? rec.actions : [];
+    if (!acts.some((a) => COVER_KINDS.includes(a.kind) && mine.has(a.target))) continue;
+    const item = engineFeedItem(rec);
+    if (item) feed.push(item);
+  }
+  feed.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  const max = (vm.cfg && vm.cfg.feed_max) || 3;
+  for (const r of vm.rollups || []) {
+    const rules = matchEngineRules(r, engine);
+    if (!rules.length && !engineLastDrive(records, r.id)) continue;
+    const faults = [...new Set(rules.flatMap((x) => x.faults || []))];
+    byRollup[r.key] = { rules, faults, lastDrive: engineLastDrive(records, r.id) };
+  }
+  vm.engine = {
+    present: !!(engine.results.length || engine.summaries.length || engine.feeds.length || engine.faults.length),
+    byRollup,
+    feed: feed.slice(0, max),
+    feedEntity: feedSensor ? feedSensor.id : null,
+    actuationEnabled: feedSensor ? !!feedSensor.a.actuation_enabled : null,
+    semantics: feedSensor ? feedSensor.a.semantics : null,
+  };
+  return vm.engine;
+}

@@ -19,6 +19,7 @@ import {
   SIDES,
   EDIT_STATE,
   textDefaults,
+  fmtEpochTime,
 } from "./model.js";
 
 const esc = (s) =>
@@ -266,6 +267,13 @@ const STYLES = `
   .chip.ok{background:color-mix(in srgb,var(--green) 13%,transparent);color:var(--green)}
   .chip.no{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
   .chip.wn{background:color-mix(in srgb,var(--amber) 15%,transparent);color:var(--amber)}
+  .chip.eng{border:1px dashed #7b1fa2}
+  .hp.engine{background:color-mix(in srgb,#7b1fa2 12%,transparent);color:#6a1b9a}
+  .hp.engine.warn{background:color-mix(in srgb,var(--amber) 14%,transparent);color:var(--amber)}
+  .detail .eng-rule{border:1px dashed color-mix(in srgb,#7b1fa2 45%,transparent);border-radius:8px;padding:7px 9px;margin-top:6px;background:color-mix(in srgb,#7b1fa2 4%,transparent)}
+  .detail .eng-rule .meta{font-size:.92em;color:var(--sec);margin-top:3px}
+  .side-tip .tip-sec{margin-top:7px}
+  .side-tip .tip-sec h4{font-size:9px;letter-spacing:.08em;color:var(--sec);margin-bottom:4px;font-weight:700}
   .causal-card.theme-dark .chip.ok{background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--sec)}
   .side-tip{position:absolute;z-index:50;max-width:252px;background:var(--card-bg);border:1px solid var(--divider);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:9px 11px;opacity:0;visibility:hidden;transition:opacity .14s,visibility .14s;pointer-events:none}
   .side-tip.show{opacity:1;visibility:visible}
@@ -480,6 +488,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       '<div class="side-tip" aria-hidden="true"></div>' +
       this._detail(vm, level) +
       this._feed(vm, level) +
+      this._engineFeed(vm) +
       (this._config.show_rules ? this._rules(level) : "");
     // User-customizable strip colors: open = fill, close = track. Empty/invalid →
     // fall back to the theme defaults defined as --strip-open/--strip-close above.
@@ -638,10 +647,22 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       ? { on: vm.auto.up.on + vm.auto.down.on, total: vm.auto.up.total + vm.auto.down.total }
       : vm.auto[level];
     const sub = (vm.snapshot ? vm.snapshot + " 快照 · " : "即時 · ") + (level === "up" ? "屋簷側 4 面" : level === "down" ? "側牆 4 面" : "屋簷＋側牆 4 面");
+    // Engine status pill (v0.25.0): only when engine sensors are present;
+    // counts are deduplicated by rule id (one rule may target several covers).
+    const engPill = (() => {
+      const eng = vm.engine;
+      if (!eng || !eng.present) return "";
+      const seen = new Map();
+      for (const slot of Object.values(eng.byRollup)) for (const r of slot.rules || []) if (!seen.has(r.id)) seen.set(r.id, r);
+      if (!seen.size) return "";
+      const matched = [...seen.values()].filter((r) => r.matched).length;
+      const warn = Object.values(eng.byRollup).some((slot) => (slot.faults || []).length);
+      return '<span class="hp engine' + (warn ? " warn" : "") + '">引擎 ' + matched + "/" + seen.size + " 命中" + (warn ? " · 故障" : "") + (eng.actuationEnabled === false ? " · 僅記錄" : "") + "</span>";
+    })();
     return (
       '<div class="hdr"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="3" rx="1"/><path d="M6 6.5v8.5h12V6.5"/><path d="M6 9.5h12M6 12.5h12"/><path d="M12 15v3.4"/><circle cx="12" cy="19.6" r="1.1"/></svg>' +
       "<div><div class=\"title\">" + esc(title) + '</div><div class="sub">' + esc(sub) + "</div></div>" +
-      '<span class="pills"><span class="hp auto">自動 ' + auto.on + "/" + auto.total + '</span><span class="hp idle">唯讀</span></span></div>'
+      '<span class="pills"><span class="hp auto">自動 ' + auto.on + "/" + auto.total + '</span>' + engPill + '<span class="hp idle">唯讀</span></span></div>'
     );
   }
 
@@ -1111,6 +1132,10 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return over ? "var(--red)" : "var(--green)";
   }
 
+  _engineChipsHTML(chips) {
+    return (chips || []).map((g) => '<span class="chip ' + g.cls + ' eng">' + (g.cls === "ok" ? "✓ " : g.cls === "no" ? "✗ " : "⚠ ") + esc(g.k) + " " + esc(g.txt) + "</span>").join("");
+  }
+
   _detail(vm, level) {
     // 二擇一 (v0.16.2): hover mode shows the reasons via the floating tip and
     // suppresses the bottom box; the detail box is only enabled in non-hover mode.
@@ -1126,13 +1151,36 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const provChip = c.prov === "inferred" ? '<span class="inf-badge">推定</span>' : "";
     const stateChip = c.state === "open" ? '<span class="chip ok">已開啟</span>' : c.state === "closed" ? '<span class="chip">已關閉</span>' : '<span class="chip">' + esc(c.state) + "</span>";
     const tag = level === "both" ? '<span class="chip">' + (c.level === "up" ? "上捲揚" : "下捲揚") + "</span>" : "";
+    const eng = vm.engine && vm.engine.byRollup ? vm.engine.byRollup[c.key] : null;
+    let engBlock = "";
+    if (eng && (eng.rules.length || eng.lastDrive || eng.faults.length)) {
+      let rulesHtml = "";
+      for (const r of eng.rules) {
+        rulesHtml += '<div class="eng-rule"><b>' + esc(r.name) + "</b> " +
+          (r.state === "disabled" ? '<span class="chip">停用</span> ' : "") +
+          (r.matched ? '<span class="chip ok">命中</span>' : '<span class="chip">未命中</span>') +
+          '<div class="meta">' + esc(r.group) + " · " + (r.lane === "judgment" ? "判斷軌" : "控制軌") +
+          " · 最後觸發 " + (r.lastFired ? esc(fmtEpochTime(r.lastFired)) : "尚未觸發") +
+          " · 累計 " + r.firedCount + " 次" +
+          (r.autoMaster === false ? " · 手動模式" : "") +
+          (r.actuationEnabled === false ? " · 僅記錄" : "") + "</div>" +
+          '<div class="chips">' + this._engineChipsHTML(r.chips) + "</div></div>";
+      }
+      engBlock = '<div class="d-body">引擎規則（驅動）：</div>' + rulesHtml +
+        (eng.faults.length ? '<div class="d-body">群組故障：<b>' + esc(eng.faults.join("；")) + "</b></div>" : "");
+      if (eng.lastDrive) {
+        engBlock += '<div class="d-body">引擎最後驅動：<b>' + esc(eng.lastDrive.group) + " · " + esc(eng.lastDrive.rule) + "</b> · " + esc(eng.lastDrive.t) +
+          " · 命中條件 " + esc(eng.lastDrive.matchedConditions) + " · " + esc(eng.lastDrive.actions) +
+          '<br><span style="font-size:.92em">命中記錄證明引擎曾觸發，不證明 cover 變化由引擎造成。</span></div>';
+      }
+    }
     const inner =
       '<div class="d-head"><span class="d-name">' + esc(c.name) + "捲揚</span>" + tag + stateChip +
       '<span class="chip">' + (c.pos === null ? "—" : c.pos + "%") + " · 估算</span>" +
       (c.changed ? '<span class="chip">狀態變更 ' + esc(c.changed) + "</span>" : "") + provChip + "</div>" +
       '<div class="d-body">此側開啟閘門：</div><div class="chips">' +
       gs.map((g) => '<span class="chip ' + g.cls + '">' + (g.cls === "ok" ? "✓" : g.cls === "no" ? "✗" : "⚠") + " " + esc(g.k) + " " + esc(g.txt) + "</span>").join("") + "</div>" +
-      '<div class="d-body">最後動作：<b>' + (c.prov === "inferred" ? "推定" : "無法推定") + "</b> — " + esc(c.provNote) + "</div>";
+      '<div class="d-body">最後動作：<b>' + (c.prov === "inferred" ? "推定" : "無法推定") + "</b> — " + esc(c.provNote) + "</div>" + engBlock;
     return '<div class="detail show">' + inner + "</div>";
   }
 
@@ -1182,10 +1230,20 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     ).join("");
     const tag = this._config.level === "both" ? '<span class="tip-lv">' + (c.level === "up" ? "上" : "下") + "</span>" : "";
     const provTxt = c.prov === "inferred" ? "推定" : "無法推定";
+    const eng = vm.engine && vm.engine.byRollup ? vm.engine.byRollup[rollupKey] : null;
+    let engHtml = "";
+    if (eng && eng.rules.length) {
+      const first = eng.rules[0];
+      engHtml = '<div class="tip-sec"><h4>引擎</h4><div class="tip-chips">' +
+        '<span class="chip eng">' + esc(first.name) + " · " + (first.matched ? "命中" : "未命中") + "</span>" +
+        this._engineChipsHTML(first.chips) +
+        (eng.rules.length > 1 ? '<span class="chip eng">+' + (eng.rules.length - 1) + " 條規則</span>" : "") +
+        "</div></div>";
+    }
     return '<div class="tip-blk"><div class="tip-hd">' + esc(c.name) + tag +
       '<span class="tip-pos">' + (c.pos === null ? "—" : c.pos + "%") + "</span>" +
       '<span class="tip-st">' + (c.state === "open" ? "已開啟" : c.state === "closed" ? "已關閉" : esc(c.state)) + "</span></div>" +
-      '<div class="tip-chips">' + chips + "</div></div>" +
+      '<div class="tip-chips">' + chips + "</div></div>" + engHtml +
       '<div class="tip-prov">溯源 <b>' + provTxt + "</b></div>";
   }
 
@@ -1205,6 +1263,17 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return (
       '<details class="drawer" data-drawer="feed"' + (this._feedOpen ? " open" : "") + '><summary><span>最近動作</span><span class="d-sub">' + sub + '</span><span class="chev" aria-hidden="true"></span></summary><div class="feed">' + body + "</div></details>"
     );
+  }
+
+  _engineFeed(vm) {
+    const eng = vm.engine;
+    if (!eng || !eng.present) return "";
+    const rows = (eng.feed || []).map(
+      (f) => '<div class="feed-row"><span class="f-t">' + esc(f.t) + '</span><span><span class="f-a">' + esc(f.a) + '</span><span class="f-n">' + esc(f.n) + "</span></span></div>"
+    ).join("");
+    const body = rows || '<div class="feed-row"><span class="f-t">—</span><span><span class="f-a">' + (eng.feedEntity ? "尚無命中記錄" : "未偵測到引擎動態感測器") + "</span></div>";
+    const sub = eng.actuationEnabled === false ? "僅記錄（D5 關）" : "驅動開啟 · 命中記錄，非動作來源證明";
+    return '<details class="drawer" data-drawer="engine-feed"><summary><span>引擎命中記錄</span><span class="d-sub">' + sub + '</span><span class="chev" aria-hidden="true"></span></summary><div class="feed">' + body + "</div></details>";
   }
 
   _rules(level) {

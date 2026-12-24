@@ -20,6 +20,7 @@ import {
   EDIT_STATE,
   textDefaults,
   fmtEpochTime,
+  OP_SYMBOL,
 } from "./model.js";
 
 const esc = (s) =>
@@ -213,6 +214,33 @@ const STYLES = `
   .causal-card.theme-dark .hp.asw-on{background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--sec)}
   .hp.asw-off{background:color-mix(in srgb,var(--text) 10%,transparent);color:var(--sec)}
   .hp.asw-unknown{background:color-mix(in srgb,var(--text) 5%,transparent);color:var(--sec);border:1px dashed color-mix(in srgb,var(--text) 28%,transparent);padding:2px 8px}
+  /* v0.29.0 命中紀錄 page toggle (header pill-button) */
+  button.hp.hitpage{border:1.5px solid color-mix(in srgb,var(--primary) 45%,transparent);background:color-mix(in srgb,var(--primary) 8%,transparent);color:var(--primary);font-family:inherit;cursor:pointer;padding:2px 9px;transition:filter .12s,transform .08s}
+  button.hp.hitpage:hover{filter:brightness(1.08)}
+  button.hp.hitpage:active{transform:scale(.96)}
+  button.hp.hitpage:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  button.hp.hitpage.on{border-color:color-mix(in srgb,var(--green) 55%,transparent);background:color-mix(in srgb,var(--green) 12%,transparent);color:var(--green)}
+  /* v0.29.0 rules-drawer slim index + 命中紀錄 page */
+  .rl-body{padding:2px 0 4px}
+  .rl-status{background:var(--gh-bg);border:1px solid var(--divider);border-radius:8px;padding:6px 9px;font-size:calc(var(--fs)*0.62);line-height:1.7;margin:6px 0 4px}
+  .rl-hint{color:var(--amber);font-size:calc(var(--fs)*0.58);font-weight:700}
+  .rl-sec{font-size:calc(var(--fs)*0.58);font-weight:800;color:var(--sec);margin:10px 0 4px}
+  .rl-row{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;border:1px solid var(--divider);border-radius:8px;padding:5px 9px;margin:4px 0;font-size:calc(var(--fs)*0.6)}
+  .rl-row .rl-nm{font-weight:700}
+  .rl-row .rl-why,.rl-row .rl-act{color:var(--sec)}
+  .rl-row.dim{opacity:.55}
+  .rl-empty{color:var(--sec);font-size:calc(var(--fs)*0.6);padding:2px 2px 4px}
+  .rl-more{display:block;width:100%;margin:6px 0 2px;border:1px dashed var(--divider);background:var(--gh-bg);color:var(--sec);border-radius:8px;padding:6px;font-size:calc(var(--fs)*0.6);cursor:pointer;font-family:inherit;font-weight:700}
+  .rl-more:hover{color:var(--text);border-color:var(--sec)}
+  .rl-foot{font-size:calc(var(--fs)*0.55);color:var(--sec);margin-top:8px;line-height:1.6}
+  .hp-body{margin-top:2px}
+  .hp-title{font-size:calc(var(--fs)*0.9);font-weight:800;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:4px 0 2px}
+  .hp-title .hp-sub{font-size:calc(var(--fs)*0.58);font-weight:600;color:var(--sec)}
+  .hp-rule{border:1px solid color-mix(in srgb,#7b1fa2 40%,transparent);border-radius:8px;padding:7px 9px;margin:5px 0;font-size:calc(var(--fs)*0.64);background:color-mix(in srgb,#7b1fa2 4%,transparent)}
+  .hp-meta{font-size:calc(var(--fs)*0.56);color:var(--sec);margin-top:3px}
+  .hp-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+  .hp-act{display:block;font-size:calc(var(--fs)*0.58);color:var(--sec);margin-top:5px;line-height:1.6}
+  .hp-foot{font-size:calc(var(--fs)*0.55);color:var(--sec);margin-top:10px;line-height:1.7}
   .auto-confirm-overlay{position:absolute;inset:0;z-index:60;display:grid;place-items:center;border-radius:16px}
   .auto-confirm-backdrop{position:absolute;inset:0;background:rgba(15,30,40,.5);border-radius:16px}
   .auto-confirm-dialog{position:relative;z-index:1;width:min(300px,88%);padding:14px 16px;border-radius:12px;background:var(--card-bg);border:1px solid var(--divider);box-shadow:0 10px 30px rgba(0,0,0,.25)}
@@ -345,7 +373,12 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._editMode = EDIT_STATE.mode; // resume editor mode across preview re-creation
     this._locked = EDIT_STATE.locked; // freeze chip positions
     this._rulesOpen = false; // rules drawer open/closed
-    this._engineFeedOpen = false; // engine-hit drawer open/closed — persisted across re-renders
+    // v0.29.0: 命中紀錄 page + chunked expansions + WS-fetched entity-group map
+    this._hitPage = false; // true → the body is the 命中紀錄 page instead of the main view
+    this._hitLiveShown = 5; // live 目前命中 rows before ＋N (chunked +10)
+    this._rulesShown = 3; // slim 其他規則 rows per group before ＋N (chunked +10)
+    this._egMap = null; // gid → {name, members} from WS entity_groups_list (option B); null = not loaded
+    this._egLoading = false;
     this._dragging = false; // a chip drag is in progress — suppresses hass re-renders
     this._restored = false; // whether this editor instance has resumed EDIT_STATE view state
     this._confirmAutoOff = null; // pending 「關閉自動控制」 confirmation {entity,label} — survives re-renders
@@ -364,7 +397,12 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   }
 
   set hass(hass) {
+    const prev = this._hass;
     this._hass = hass;
+    // v0.29.0 (option B): first sight of a hass connection (or a new one) →
+    // fetch the entity-group member map once (read-only WS). Silent on
+    // failure — the card keeps its states-only behaviour without it.
+    if (hass && (!prev || prev.connection !== hass.connection)) this._loadEgMap();
     // Do not rebuild innerHTML mid-drag: that would destroy the chip being
     // dragged (and its pointer listeners), making the drag snap back / "jump".
     if (!this._dragging) this._render();
@@ -541,6 +579,91 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     );
   }
 
+  // ---- v0.29.0 (option B): entity-group member map via WS (read-only) ----
+  // The engine keeps entity groups in its own store (not in any sensor
+  // state), so the card fetches them itself: discover the engine's config
+  // entries, then entity_groups_list per entry. Cached on the instance;
+  // refreshed when the 命中紀錄 page opens. Every failure path is silent —
+  // without the map the card degrades to direct-target matching only.
+  async _loadEgMap() {
+    const conn = this._hass && this._hass.connection;
+    if (!conn || this._egLoading) return;
+    this._egLoading = true;
+    const maps = {};
+    try {
+      let entries = [];
+      try {
+        entries = await conn.sendMessagePromise({ type: "config_entries/get", domain: "uninus_greenhouse_rule_engine" });
+      } catch (_) {
+        try {
+          entries = await conn.sendMessagePromise({ type: "config_entries/get" });
+        } catch (_) {
+          entries = [];
+        }
+      }
+      for (const e of Array.isArray(entries) ? entries : []) {
+        if (!e || !e.entry_id) continue;
+        if (e.domain && e.domain !== "uninus_greenhouse_rule_engine") continue;
+        try {
+          const r = await conn.sendMessagePromise({ type: "uninus_greenhouse_rule_engine/entity_groups_list", entry_id: e.entry_id });
+          for (const g of (r && Array.isArray(r.entity_groups) ? r.entity_groups : [])) {
+            if (g && g.id) maps[g.id] = { name: g.name || "", members: Array.isArray(g.members) ? g.members : [] };
+          }
+        } catch (_) { /* entry not reachable (non-admin?) — skip */ }
+      }
+    } catch (_) {
+      /* keep whatever was collected (possibly empty) */
+    }
+    this._egLoading = false;
+    this._egMap = maps;
+    if (!this._dragging) this._render(); // reflect member names/counts once data lands
+  }
+
+  _rollupLabel(entityId) {
+    const r = ((this._vm && this._vm.rollups) || []).find((x) => x.id === entityId);
+    return r ? r.label : null;
+  }
+
+  // Full action row for the 命中紀錄 page: cover kinds in Chinese, entity-group
+  // actions resolved through _egMap (members labelled with this card's roll-up
+  // names where possible).
+  _engActHTML(a) {
+    if (!a) return "";
+    const verb = { cover_open: "開啟", cover_close: "關閉", cover_stop: "停止", cover_set_position: "設定位置" }[a.kind] || a.kind;
+    const status = a.status === "record-only" ? "（僅記錄）" : a.status === "executed" ? "（已執行）" : a.status === "failed" ? "（失敗）" : a.status === "skipped" ? "（跳過）" : "";
+    if (a.target) return "動作：" + verb + " → " + esc(a.target) + status;
+    if (a.group) {
+      const g = this._egMap && this._egMap[a.group];
+      const members = g && Array.isArray(g.members) ? g.members.map((m) => this._rollupLabel(m) || m) : [];
+      return "動作：" + verb + ' → 實體群組「' + esc(g && g.name ? g.name : a.group) + '」' + (members.length ? "（" + esc(members.join("、")) + "）" : "") + status;
+    }
+    return "動作：" + verb + status;
+  }
+
+  // Compact action text for the rules drawer's slim rows.
+  _engActShort(acts) {
+    return (acts || []).map((a) => {
+      if (!a) return "";
+      const verb = { cover_open: "開啟", cover_close: "關閉", cover_stop: "停止", cover_set_position: "設定" }[a.kind] || a.kind;
+      if (a.target) return verb + " " + (this._rollupLabel(a.target) || a.target);
+      if (a.group) {
+        const g = this._egMap && this._egMap[a.group];
+        return verb + " " + (g && g.name ? "群組「" + g.name + "」(" + ((g.members || []).length) + ")" : "群組 " + a.group);
+      }
+      return verb;
+    }).filter(Boolean).join("；");
+  }
+
+  // Plain-language reason for the FIRST unmet condition snapshot (slim rows).
+  _condReason(snaps) {
+    const bad = (snaps || []).find((c) => c && !c.matched);
+    if (!bad) return "";
+    const k = String(bad.sensor || "").replace(/^(sensor|input_number|number|binary_sensor)\./, "") || "條件";
+    if (bad.kind === "state") return k + " 現在 " + (bad.current == null ? "—" : bad.current) + "（需「" + (bad.value == null ? "—" : bad.value) + "」）";
+    if (bad.kind === "band") return k + " 現在 " + (bad.current == null ? "—" : bad.current) + "（區間 " + (bad.low == null ? "—" : bad.low) + "–" + (bad.high == null ? "—" : bad.high) + "）";
+    return k + " 現在 " + (bad.current == null ? "—" : bad.current) + "（門檻 " + (OP_SYMBOL[bad.op] || bad.op || "?") + " " + (bad.resolved == null ? "—" : bad.resolved) + "）";
+  }
+
   _render() {
     if (!this._cardEl) return;
     const inEditor = this._inCardEditor();
@@ -551,7 +674,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       // Skip the DOM capture this once — the fresh DOM is empty/closed and would
       // clobber the resumed state.
       this._rulesOpen = EDIT_STATE.rulesOpen;
-      this._engineFeedOpen = EDIT_STATE.engineFeedOpen;
+      this._hitPage = EDIT_STATE.hitPage;
       this._selRollup = EDIT_STATE.selRollup;
       this._restored = true;
     } else {
@@ -560,29 +683,31 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       // re-renders, so read the live DOM state here instead of relying on it.
       const prevRules = this._cardEl.querySelector('[data-drawer="rules"]');
       if (prevRules) this._rulesOpen = prevRules.open;
-      const prevEngine = this._cardEl.querySelector('[data-drawer="engine-feed"]');
-      if (prevEngine) this._engineFeedOpen = prevEngine.open;
     }
     // Write editor-scoped view state back to EDIT_STATE so a re-created preview
     // card can resume it (above). Dashboard cards (inEditor false) never touch it.
     if (inEditor) {
       EDIT_STATE.rulesOpen = this._rulesOpen;
-      EDIT_STATE.engineFeedOpen = this._engineFeedOpen;
+      EDIT_STATE.hitPage = this._hitPage;
       EDIT_STATE.selRollup = this._selRollup;
     }
-    const vm = resolveRollup(this._hass, this._config);
+    const vm = resolveRollup(this._hass, this._config, this._egMap);
     this._vm = vm;
     const level = this._config.level;
     this._cardEl.className = "causal-card " + this._resolveThemeClass();
-    this._cardEl.innerHTML =
-      this._header(vm, level) +
+    // v0.29.0: the 命中紀錄 page replaces the whole body (the header stays);
+    // it needs the engine layer, so fall back to the main view when absent.
+    const onHitPage = this._hitPage && !!(vm.engine && vm.engine.present);
+    const mainBody =
       this._verdict(vm, level) +
       this._layoutBar() +
       '<div class="plan-scroll"><div class="plan-wide">' + this._plan(vm, level) + '</div><div class="plan-compact">' + this._planCompact(vm, level) + "</div></div>" +
       '<div class="side-tip" aria-hidden="true"></div>' +
       this._detail(vm, level) +
-      this._engineFeed(vm) +
-      (this._config.show_rules ? this._rules(level) : "") +
+      (this._config.show_rules ? this._rules(level) : "");
+    this._cardEl.innerHTML =
+      this._header(vm, level) +
+      (onHitPage ? this._hitPageBody(vm) : mainBody) +
       this._renderAswConfirm();
     // User-customizable strip colors: open = fill, close = track. Empty/invalid →
     // fall back to the theme defaults defined as --strip-open/--strip-close above.
@@ -659,10 +784,30 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       this._cardEl.querySelectorAll("[data-drawer]").forEach((d) => {
         d.addEventListener("toggle", () => {
           if (d.dataset.drawer === "rules") EDIT_STATE.rulesOpen = d.open;
-          else if (d.dataset.drawer === "engine-feed") EDIT_STATE.engineFeedOpen = d.open;
         });
       });
     }
+    // v0.29.0: 命中紀錄 page toggle + chunked expansions (state lives on
+    // instance fields — survives the whole-innerHTML rebuild every hass push)
+    this._cardEl.querySelectorAll("[data-hitpage]").forEach((b) => {
+      b.addEventListener("click", () => {
+        this._hitPage = !this._hitPage;
+        if (this._hitPage) this._loadEgMap(); // refresh members when the page opens (silent on failure)
+        this._render();
+      });
+    });
+    this._cardEl.querySelectorAll("[data-hitmore]").forEach((b) => {
+      b.addEventListener("click", () => { this._hitLiveShown += 10; this._render(); });
+    });
+    this._cardEl.querySelectorAll("[data-hitless]").forEach((b) => {
+      b.addEventListener("click", () => { this._hitLiveShown = 5; this._render(); });
+    });
+    this._cardEl.querySelectorAll("[data-rulesmore]").forEach((b) => {
+      b.addEventListener("click", () => { this._rulesShown += 10; this._render(); });
+    });
+    this._cardEl.querySelectorAll("[data-rulesless]").forEach((b) => {
+      b.addEventListener("click", () => { this._rulesShown = 3; this._render(); });
+    });
     // sensor-station chip drag (editor + edit-mode + unlocked only)
     if (this._editMode && this._inCardEditor() && !this._locked) this._wireDrag();
   }
@@ -762,8 +907,18 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return (
       '<div class="hdr"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="3" rx="1"/><path d="M6 6.5v8.5h12V6.5"/><path d="M6 9.5h12M6 12.5h12"/><path d="M12 15v3.4"/><circle cx="12" cy="19.6" r="1.1"/></svg>' +
       "<div><div class=\"title\">" + esc(title) + '</div><div class="sub">' + esc(sub) + "</div></div>" +
-      '<span class="pills">' + this._aswPills(vm) + engPill + '</span></div>'
+      '<span class="pills">' + this._aswPills(vm) + engPill + this._hitPageBtn(vm) + '</span></div>'
     );
+  }
+
+  // v0.29.0: header toggle to the 命中紀錄 page — only when an engine exists
+  // (without engine sensors the page would be empty).
+  _hitPageBtn(vm) {
+    if (!vm.engine || !vm.engine.present) return "";
+    const on = this._hitPage;
+    return '<button type="button" class="hp hitpage' + (on ? " on" : "") + '" data-hitpage="1"' +
+      ' title="' + (on ? "返回主 view" : "開啟命中紀錄頁：目前命中（live）＋歷史 fired 記錄") + '">' +
+      (on ? "◀ 返回" : "命中紀錄 ▸") + "</button>";
   }
 
   _verdict(vm, level) {
@@ -1351,18 +1506,101 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       '<div class="tip-prov">溯源 <b>無法推定</b></div>';
   }
 
-  _engineFeed(vm) {
-    const eng = vm.engine;
-    if (!eng || !eng.present) return "";
-    const rows = (eng.feed || []).map(
-      (f) => '<div class="feed-row"><span class="f-t">' + esc(f.t) + '</span><span><span class="f-a">' + esc(f.a) + '</span><span class="f-n">' + esc(f.n) + "</span></span></div>"
-    ).join("");
-    const body = rows || '<div class="feed-row"><span class="f-t">—</span><span><span class="f-a">' + (eng.feedEntity ? "尚無命中記錄" : "未偵測到引擎動態感測器") + "</span></div>";
-    const sub = eng.actuationEnabled === false ? "僅記錄（D5 關）" : "驅動開啟 · 命中記錄，非動作來源證明";
-    return '<details class="drawer" data-drawer="engine-feed"' + (this._engineFeedOpen ? " open" : "") + '><summary><span>引擎命中記錄</span><span class="d-sub">' + sub + '</span><span class="chev" aria-hidden="true"></span></summary><div class="feed">' + body + "</div></details>";
+  // v0.29.0: the rules drawer is a SLIM INDEX of the engine's real rules —
+  // group status line, matched rows, other rules as one-liners carrying the
+  // first unmet condition as the reason, chunked ＋N so even a 100-rule group
+  // stays bounded. Details (condition values, actions, member names, fired
+  // history) live on the 命中紀錄 page. Without an engine (or without a group
+  // relevant to this card) it falls back to the built-in template text.
+  _rules(level) {
+    const vm = this._vm;
+    const groups = (vm.engine && vm.engine.groups) || [];
+    const openAttr = this._rulesOpen ? " open" : "";
+    if (!vm.engine || !vm.engine.present || !groups.length) {
+      return "<details data-drawer=\"rules\"" + openAttr + '><summary>規則</summary><div class="more">' + rulesText(level, vm) + "</div></details>";
+    }
+    let inner = "";
+    for (const g of groups) {
+      inner += this._groupStatusHTML(g);
+      const matched = g.rules.filter((r) => r.matched && r.enabled);
+      const others = g.rules.filter((r) => !(r.matched && r.enabled));
+      inner += '<div class="rl-sec">命中中 · ' + matched.length + "</div>";
+      if (!matched.length) inner += '<div class="rl-empty">目前沒有命中的規則</div>';
+      for (const r of matched) inner += this._slimRuleHTML(r, false);
+      inner += '<div class="rl-sec">其他規則 · ' + others.length + "</div>";
+      for (const r of others.slice(0, this._rulesShown)) inner += this._slimRuleHTML(r, true);
+      if (others.length > this._rulesShown) {
+        inner += '<button type="button" class="rl-more" data-rulesmore="1">＋' + Math.min(10, others.length - this._rulesShown) + " 條規則（共剩 " + (others.length - this._rulesShown) + "）▾</button>";
+      } else if (this._rulesShown > 3) {
+        inner += '<button type="button" class="rl-more" data-rulesless="1">收合 ▴</button>';
+      }
+    }
+    inner += '<div class="rl-foot">條件數值、動作明細與歷史 fired 記錄 → 頁首「命中紀錄」頁。</div>';
+    return "<details data-drawer=\"rules\"" + openAttr + '><summary>規則</summary><span class="d-sub">精簡索引 · 細節在「命中紀錄」頁</span><div class="rl-body">' + inner + "</div></details>";
   }
 
-  _rules(level) {
-    return "<details data-drawer=\"rules\"" + (this._rulesOpen ? " open" : "") + '><summary>規則</summary><div class="more">' + rulesText(level, this._vm) + "</div></details>";
+  _groupStatusHTML(g) {
+    return '<div class="rl-status"><b>' + esc(g.name) + "</b> · " +
+      (g.autoMaster === false ? '<b style="color:var(--amber)">手動</b>' : g.autoMaster === true ? "自動" : "狀態未知") +
+      " · 驅動：" + (g.actuationEnabled === false ? "關（僅記錄）" : "開") +
+      " · 命中 " + g.matchedCount + "/" + g.enabledCount +
+      (g.faults.length ? ' · <span style="color:var(--amber)">故障 ' + g.faults.length + "</span>" : " · 故障 0") +
+      (g.autoMaster === false ? '<div class="rl-hint">⚠ 手動模式：規則命中但不會驅動設備</div>' : "") + "</div>";
+  }
+
+  _slimRuleHTML(r, showReason) {
+    const badge = r.enabled === false ? '<span class="chip">停用</span>'
+      : r.matched ? '<span class="chip ok">命中</span>' : '<span class="chip">未命中</span>';
+    const why = showReason && !r.matched && r.enabled !== false ? this._condReason(r.conds) : "";
+    const act = this._engActShort(r.acts);
+    return '<div class="rl-row' + (r.enabled === false ? " dim" : "") + '">' + badge +
+      '<span class="rl-nm">' + esc(r.name || r.id) + "</span>" +
+      (why ? '<span class="rl-why">未命中：' + esc(why) + "</span>" : "") +
+      (act ? '<span class="rl-act">' + esc(act) + "</span>" : "") + "</div>";
+  }
+
+  // v0.29.0: the 命中紀錄 page — live matched rules (full detail) + the fired
+  // history feed (leaf chips + resolved actions). Replaces the old
+  // 引擎命中記錄 drawer (v0.28.1 kept the drawer; v0.29.0 moves it to a page).
+  _hitPageBody(vm) {
+    const eng = vm.engine;
+    const groups = eng.groups || [];
+    let h = '<div class="hp-body">';
+    h += '<div class="hp-title">命中紀錄<span class="hp-sub">觸發時間＝事實 · 非動作來源證明</span></div>';
+    for (const g of groups) h += this._groupStatusHTML(g);
+    const matched = [];
+    for (const g of groups) for (const r of g.rules) if (r.matched && r.enabled) matched.push(r);
+    h += '<div class="rl-sec">目前命中 · ' + matched.length + "（live）</div>";
+    if (!matched.length) h += '<div class="rl-empty">目前沒有命中的規則</div>';
+    for (const r of matched.slice(0, this._hitLiveShown)) {
+      h += '<div class="hp-rule"><b>' + esc(r.name || r.id) + "</b> " +
+        (r.lane === "judgment" ? '<span class="chip">判斷軌</span> ' : '<span class="chip">控制軌</span> ') +
+        (r.autoMaster === false ? '<span class="chip wn">手動</span> ' : "") +
+        (r.actuationEnabled === false ? '<span class="chip wn">僅記錄</span>' : "") +
+        '<div class="hp-meta">冷卻 ' + r.cooldown + " 秒 · 累計 " + r.firedCount + " 次 · 最後觸發 " + (r.lastFired ? esc(fmtEpochTime(r.lastFired)) : "尚未觸發") + "</div>" +
+        (r.chips.length ? '<div class="hp-chips">' + this._engineChipsHTML(r.chips) + "</div>" : "") +
+        (r.acts.length ? '<div class="hp-act">' + r.acts.map((a) => this._engActHTML(a)).join("<br>") + "</div>" : "") +
+        "</div>";
+    }
+    if (matched.length > this._hitLiveShown) {
+      h += '<button type="button" class="rl-more" data-hitmore="1">＋' + (matched.length - this._hitLiveShown) + " 條命中規則 ▾</button>";
+    } else if (this._hitLiveShown > 5) {
+      h += '<button type="button" class="rl-more" data-hitless="1">收合 ▴</button>';
+    }
+    const recs = eng.feed || [];
+    h += '<div class="rl-sec">歷史 fired 記錄 · ' + recs.length + (eng.feedEntity ? "" : "（未偵測到引擎動態感測器）") + "</div>";
+    if (!recs.length) h += '<div class="rl-empty">' + (eng.feedEntity ? "尚無命中記錄" : "未偵測到引擎動態感測器") + "</div>";
+    for (const f of recs) {
+      h += '<div class="feed-row"><span class="f-t">' + esc(f.t) + '</span><span>' +
+        '<span class="f-a">' + esc(f.a) + "</span>" +
+        (f.recOnly ? ' <span class="chip wn">僅記錄</span>' : "") +
+        (f.cooldownSkipped ? ' <span class="chip wn">冷卻跳過</span>' : "") +
+        '<span class="f-n">命中條件 ' + f.conds.filter((c) => c && c.matched).length + "/" + f.conds.length + "</span>" +
+        (f.chips.length ? '<span class="hp-chips">' + this._engineChipsHTML(f.chips) + "</span>" : "") +
+        (f.acts.length ? '<span class="hp-act">' + f.acts.map((a) => this._engActHTML(a)).join("<br>") + "</span>" : "") +
+        "</span></div>";
+    }
+    h += '<div class="hp-foot">記錄上限 feed_max（' + ((vm.cfg && vm.cfg.feed_max) || 3) + " 筆）· 完整稽核（含冷卻跳過/抑制）在規則引擎卡 · 群組成員名稱來自 WS entity_groups_list（唯讀）</div>";
+    return h + "</div>";
   }
 }

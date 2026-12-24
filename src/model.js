@@ -16,6 +16,10 @@
 // prove a rule fired, never who moved a cover. (v0.28.0: the card no
 // longer reads any automation.* entity; the inferred recent-action feed
 // was removed.)
+// v0.29.0: the engine layer accepts an OPTIONAL entity-group member map
+// (egMap) fetched by the card via WS — it only enriches group-action
+// matching/display; detection stays states-only. The 規則 drawer became a
+// slim index and the engine feed moved to a dedicated 命中紀錄 page.
 
 export const SIDES = Object.freeze(["北", "東", "南", "西"]);
 
@@ -26,7 +30,7 @@ export const SIDES = Object.freeze(["北", "東", "南", "西"]);
 // resume the same state. The editor resets this when the dialog closes (its
 // disconnectedCallback). Deliberately NOT part of the saved card config — it is
 // transient session state, and dashboard cards never read or write it.
-export const EDIT_STATE = { mode: false, locked: false, engineFeedOpen: false, rulesOpen: false, selRollup: null };
+export const EDIT_STATE = { mode: false, locked: false, hitPage: false, rulesOpen: false, selRollup: null };
 
 // Opening guard per side (which wind directions put a side "into the wind").
 export const TRIOS = Object.freeze({
@@ -400,7 +404,7 @@ export function fmtLocalStamp(iso) {
 }
 
 // ---- the resolver: hass.states + config → view model ----
-export function resolveRollup(hass, rawConfig) {
+export function resolveRollup(hass, rawConfig, egMap) {
   const cfg = normalizeConfig(rawConfig);
   const states = hass && hass.states ? hass.states : {};
 
@@ -483,8 +487,10 @@ export function resolveRollup(hass, rawConfig) {
   const vm = { cfg, level: cfg.level, north_dir: cfg.north_dir, wind: { ms: windMs, dirText: windDirText, dir: windDir }, rain: { text: rainText, raining, boolOn: rainBool === "on", mismatch: rainMismatch }, out: { t: outT, h: outH }, zones, th, covers, rollups, autoSwitches: resolveAutoSwitches(cfg, states), snapshot };
   // Attach the engine layer (read-only): when rule-engine sensors are
   // present they fill vm.engine (drive-side causality only — verdicts and
-  // provenance stay on the self-computed pass above).
-  attachEngine(vm, states);
+  // provenance stay on the self-computed pass above). egMap (v0.29.0,
+  // optional) is the entity-group member map fetched via WS by the card —
+  // it only enriches group-action matching/display; detection stays states-only.
+  attachEngine(vm, states, egMap);
   return vm;
 }
 
@@ -646,7 +652,7 @@ export function computeVerdict(level, vm) {
 
 const COVER_KINDS = Object.freeze(["cover_open", "cover_close", "cover_stop", "cover_set_position"]);
 const ENGINE_NO_READING = new Set([null, "", "unknown", "unavailable", "none"]);
-const OP_SYMBOL = Object.freeze({ gt: ">", lt: "<", ge: "≥", le: "≤", eq: "=", ne: "≠" });
+export const OP_SYMBOL = Object.freeze({ gt: ">", lt: "<", ge: "≥", le: "≤", eq: "=", ne: "≠" });
 
 export function fmtEpochTime(ts) {
   if (ts === null || ts === undefined || ts === "") return "";
@@ -710,14 +716,33 @@ export function engineConditionChips(snaps) {
   return out;
 }
 
-export function matchEngineRules(rollup, engine) {
+// v0.29.0 (option B): entity-group member map {gid → {name, members}} —
+// fetched by the card via WS (entity_groups_list) and passed down as an
+// OPTIONAL argument. Detection stays states-only; egMap only enriches
+// group-action matching/display. Without it the card degrades to
+// direct-target matching (group-only rules simply don't tie to the card).
+export function egMembers(egMap, gid) {
+  const g = egMap && gid ? egMap[gid] : null;
+  return g && Array.isArray(g.members) ? g.members : [];
+}
+
+// True when one action's drive targets include the given cover entity —
+// directly (a.target) or through an entity group whose members the egMap
+// resolves. Non-cover kinds never match.
+export function actionCovers(action, coverId, egMap) {
+  if (!action || !coverId || !COVER_KINDS.includes(action.kind)) return false;
+  if (action.target === coverId) return true;
+  return !!(action.group && egMembers(egMap, action.group).includes(coverId));
+}
+
+export function matchEngineRules(rollup, engine, egMap) {
   if (!rollup || !rollup.id || !engine) return [];
   const summaries = new Map((engine.summaries || []).map((s) => [s.a.group_id, s]));
   const faults = new Map((engine.faults || []).map((f) => [f.a.group_id, f]));
   const matched = [];
   for (const r of engine.results || []) {
     const acts = Array.isArray(r.a.actions) ? r.a.actions : [];
-    if (!acts.some((a) => COVER_KINDS.includes(a.kind) && a.target === rollup.id)) continue;
+    if (!acts.some((a) => actionCovers(a, rollup.id, egMap))) continue;
     const sum = summaries.get(r.a.group_id);
     matched.push({
       id: r.a.rule_id,
@@ -737,7 +762,7 @@ export function matchEngineRules(rollup, engine) {
       durationSeconds: r.a.rule && Number.isFinite(Number(r.a.rule.duration_seconds)) ? Number(r.a.rule.duration_seconds) : 0,
       maxRuntimeSeconds: r.a.rule && Number.isFinite(Number(r.a.rule.max_runtime_seconds)) ? Number(r.a.rule.max_runtime_seconds) : 0,
       chips: engineConditionChips(r.a.conditions),
-      actions: acts.map((a) => ({ kind: a.kind, target: a.target, data: a.data || {} })),
+      actions: acts.map((a) => ({ kind: a.kind, target: a.target, data: a.data || {}, group: a.group || "", members: a.group ? egMembers(egMap, a.group) : [] })),
       faults: (faults.get(r.a.group_id) && faults.get(r.a.group_id).a.faults) || [],
     });
   }
@@ -745,43 +770,60 @@ export function matchEngineRules(rollup, engine) {
   return matched;
 }
 
-function engineActionText(a) {
+export function engineActionText(a, egMap) {
   if (!a) return "";
   const status = a.status ? `（${a.status === "executed" ? "已執行" : a.status === "failed" ? "失敗" : a.status === "skipped" ? "跳過" : a.status === "record-only" ? "僅記錄" : a.status}）` : "";
   const feedback = a.feedback === "confirmed" ? " · 已確認" : a.feedback === "unconfirmed" ? " · 未確認" : "";
-  return `${a.kind}${a.target ? " → " + a.target : ""}${status}${feedback}`;
+  let tgt = a.target;
+  if (!tgt && a.group) {
+    // v0.29.0: entity-group actions resolve to name+members when the
+    // card's WS-fetched egMap knows the group; otherwise the raw gid.
+    const g = egMap && egMap[a.group];
+    tgt = g && g.name
+      ? `實體群組「${g.name}」` + (Array.isArray(g.members) && g.members.length ? `（${g.members.join("、")}）` : "")
+      : `實體群組 ${a.group}`;
+  }
+  return `${a.kind}${tgt ? " → " + tgt : ""}${status}${feedback}`;
 }
 
-export function engineFeedItem(rec) {
+export function engineFeedItem(rec, egMap) {
   if (!rec || typeof rec !== "object") return null;
-  const matched = (rec.conditions || []).filter((c) => c && c.matched).length;
-  const total = (rec.conditions || []).length;
+  const conds = Array.isArray(rec.conditions) ? rec.conditions : [];
+  const matched = conds.filter((c) => c && c.matched).length;
+  const total = conds.length;
   const acts = Array.isArray(rec.actions) ? rec.actions : [];
   const n =
     (rec.cooldown_skipped ? "冷卻跳過 · " : "") +
     `命中條件 ${matched}/${total}` +
-    (acts.length ? " · " + acts.map(engineActionText).join("；") : " · 無動作");
+    (acts.length ? " · " + acts.map((a) => engineActionText(a, egMap)).join("；") : " · 無動作");
   return {
     t: fmtEpochTime(rec.ts),
     a: "引擎 · " + (rec.rule || ""),
     n,
     ts: typeof rec.ts === "number" ? rec.ts : Number(rec.ts),
     engine: true,
+    // v0.29.0: raw payloads for the 命中紀錄 page (leaf chips + action rows).
+    conds,
+    acts,
+    chips: engineConditionChips(conds),
+    group: rec.group || "",
+    recOnly: acts.some((a) => a && a.status === "record-only"),
+    cooldownSkipped: !!rec.cooldown_skipped,
   };
 }
 
-function engineLastDrive(records, coverId) {
+function engineLastDrive(records, coverId, egMap) {
   for (const rec of records || []) {
     if (!rec || typeof rec !== "object") continue;
     const acts = Array.isArray(rec.actions) ? rec.actions : [];
-    if (!acts.some((a) => COVER_KINDS.includes(a.kind) && a.target === coverId)) continue;
+    if (!acts.some((a) => actionCovers(a, coverId, egMap))) continue;
     const matched = (rec.conditions || []).filter((c) => c && c.matched).length;
     return {
       group: rec.group || "",
       rule: rec.rule || "",
       t: fmtEpochTime(rec.ts),
       matchedConditions: `${matched}/${(rec.conditions || []).length}`,
-      actions: acts.map(engineActionText).join("；"),
+      actions: acts.map((a) => engineActionText(a, egMap)).join("；"),
       cooldownSkipped: !!rec.cooldown_skipped,
       lane: rec.lane || "",
     };
@@ -789,7 +831,79 @@ function engineLastDrive(records, coverId) {
   return null;
 }
 
-export function attachEngine(vm, states) {
+function fnum(v, d) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : d;
+}
+
+// v0.29.0: join summary sensors (full rule lists) with result sensors
+// (condition snapshots + actions) into per-group rows for the 規則 drawer's
+// slim index and the 命中紀錄 page. A group is RELEVANT when any of its
+// rules drives one of this card's roll-ups — directly or through an entity
+// group whose members the (optional) egMap resolves. Without egMap,
+// group-only rules can't tie to the card and such groups drop out
+// (graceful degrade — direct-target rules still keep the group relevant).
+function engineGroups(engine, mine, egMap) {
+  const groups = [];
+  const resultsByGroup = new Map();
+  for (const r of engine.results || []) {
+    const gid = r.a.group_id;
+    if (!gid) continue;
+    if (!resultsByGroup.has(gid)) resultsByGroup.set(gid, []);
+    resultsByGroup.get(gid).push(r);
+  }
+  const faultByGroup = new Map((engine.faults || []).map((f) => [f.a.group_id, f]));
+  for (const s of engine.summaries || []) {
+    const gid = s.a.group_id;
+    if (!gid) continue;
+    const gRes = resultsByGroup.get(gid) || [];
+    const relevant = gRes.some((r) =>
+      (Array.isArray(r.a.actions) ? r.a.actions : []).some((a) =>
+        COVER_KINDS.includes(a.kind) &&
+        (mine.has(a.target) || !!(a.group && egMembers(egMap, a.group).some((m) => mine.has(m))))
+      )
+    );
+    if (!relevant) continue;
+    const byRule = new Map(gRes.map((r) => [r.a.rule_id, r]));
+    const rules = (Array.isArray(s.a.rules) ? s.a.rules : []).map((rr) => {
+      const res = byRule.get(rr.id) || null;
+      const ra = (res && res.a) || {};
+      const conds = Array.isArray(ra.conditions) ? ra.conditions : [];
+      const acts = Array.isArray(ra.actions) ? ra.actions : [];
+      return {
+        id: rr.id || "",
+        name: rr.name || "",
+        enabled: rr.enabled !== false,
+        lane: rr.lane || "",
+        trigger: rr.trigger || "level",
+        matched: res ? !!ra.matched : !!rr.matched,
+        lastFired: fnum(res ? ra.last_fired : rr.last_fired, null),
+        firedCount: fnum(res ? ra.fired_count : rr.fired_count, 0),
+        cooldown: fnum(ra.cooldown, 0),
+        actuationEnabled: ra.actuation_enabled !== undefined ? !!ra.actuation_enabled : null,
+        conds,
+        acts,
+        chips: engineConditionChips(conds),
+        state: res ? res.st : "",
+      };
+    });
+    const fb = faultByGroup.get(gid);
+    groups.push({
+      groupId: gid,
+      name: s.a.name || gid,
+      autoMaster: s.a.auto_master !== undefined ? !!s.a.auto_master : null,
+      actuationEnabled: s.a.actuation_enabled !== undefined ? !!s.a.actuation_enabled : null,
+      enabledCount: fnum(s.a.enabled_count, rules.filter((r) => r.enabled).length),
+      matchedCount: fnum(s.a.matched, rules.filter((r) => r.matched && r.enabled).length),
+      locked: !!s.a.locked,
+      faults: (fb && Array.isArray(fb.a.faults) && fb.a.faults) || (Array.isArray(s.a.faults) ? s.a.faults : []),
+      rules,
+    });
+  }
+  return groups;
+}
+
+export function attachEngine(vm, states, egMap) {
   const engine = detectEngine(states || {});
   const byRollup = {};
   const feedSensor = engine.feeds[0] || null;
@@ -798,27 +912,32 @@ export function attachEngine(vm, states) {
   const feed = [];
   for (const rec of records) {
     const acts = rec && Array.isArray(rec.actions) ? rec.actions : [];
-    if (!acts.some((a) => COVER_KINDS.includes(a.kind) && mine.has(a.target))) continue;
-    const item = engineFeedItem(rec);
+    // v0.29.0: entity-group actions (empty target) count when their members
+    // include one of this card's covers — the old target-only filter silently
+    // dropped every group-driven hit record.
+    if (!acts.some((a) => COVER_KINDS.includes(a.kind) &&
+        (mine.has(a.target) || !!(a.group && egMembers(egMap, a.group).some((m) => mine.has(m)))))) continue;
+    const item = engineFeedItem(rec, egMap);
     if (item) feed.push(item);
   }
   feed.sort((a, b) => (b.ts || 0) - (a.ts || 0));
   const max = (vm.cfg && vm.cfg.feed_max) || 3;
   const demandByTarget = new Map((engine.demands || []).map((d) => [d.a.target, d.a]));
   for (const r of vm.rollups || []) {
-    const rules = matchEngineRules(r, engine);
+    const rules = matchEngineRules(r, engine, egMap);
     const rawDemand = demandByTarget.get(r.id) || null;
     const demand = rawDemand
       ? { aggregate: rawDemand.demand_on ? "on" : "off", armed: !!rawDemand.armed, gated: !!rawDemand.gated, group: rawDemand.group || "", members: rawDemand.members || [] }
       : null;
-    if (!rules.length && !engineLastDrive(records, r.id) && !demand) continue;
+    if (!rules.length && !engineLastDrive(records, r.id, egMap) && !demand) continue;
     const faults = [...new Set(rules.flatMap((x) => x.faults || []))];
-    byRollup[r.key] = { rules, faults, lastDrive: engineLastDrive(records, r.id), demand };
+    byRollup[r.key] = { rules, faults, lastDrive: engineLastDrive(records, r.id, egMap), demand };
   }
   vm.engine = {
     present: !!(engine.results.length || engine.summaries.length || engine.feeds.length || engine.faults.length || engine.demands.length),
     demands: Object.fromEntries([...demandByTarget.entries()].map(([target, a]) => [target, { aggregate: a.demand_on ? "on" : "off", armed: !!a.armed, gated: !!a.gated, group: a.group || "", members: a.members || [] }])),
     byRollup,
+    groups: engineGroups(engine, mine, egMap),
     feed: feed.slice(0, max),
     feedEntity: feedSensor ? feedSensor.id : null,
     actuationEnabled: feedSensor ? !!feedSensor.a.actuation_enabled : null,

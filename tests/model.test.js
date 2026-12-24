@@ -21,6 +21,9 @@ import {
   attachEngine,
   fmtEpochTime,
   resolveAutoSwitches,
+  egMembers,
+  actionCovers,
+  engineActionText,
 } from "../src/model.js";
 
 // A fake hass.states mirroring the researched 靜安溫室 snapshot (2026-12-18 21:45).
@@ -514,4 +517,103 @@ test("attachEngine: demand row attaches to the matching roll-up slot", () => {
   assert.equal(vm.engine.demands["cover.dong_shang_juan_yang"].aggregate, "on");
   assert.equal(vm.engine.byRollup[east.key].demand.aggregate, "on");
   assert.equal(vm.engine.byRollup[east.key].demand.armed, true);
+});
+
+test("egMembers + actionCovers: entity-group resolution (v0.29.0 option B)", () => {
+  const egMap = { gAll: { name: "全部上捲揚", members: ["cover.east", "cover.west"] } };
+  assert.deepEqual(egMembers(egMap, "gAll"), ["cover.east", "cover.west"]);
+  assert.deepEqual(egMembers(egMap, "gNope"), []);
+  assert.deepEqual(egMembers(null, "gAll"), []);
+  assert.equal(actionCovers({ kind: "cover_close", target: "cover.east" }, "cover.east", egMap), true);
+  assert.equal(actionCovers({ kind: "cover_close", target: "", group: "gAll" }, "cover.west", egMap), true);
+  assert.equal(actionCovers({ kind: "cover_close", target: "", group: "gAll" }, "cover.north", egMap), false);
+  assert.equal(actionCovers({ kind: "cover_close", target: "", group: "gAll" }, "cover.west", null), false); // degrade without map
+  assert.equal(actionCovers({ kind: "device_turn_on", target: "", group: "gAll" }, "cover.west", egMap), false); // non-cover kind
+});
+
+test("matchEngineRules with egMap: group-action rules match member covers; without egMap they don't", () => {
+  const engine = detectEngine({
+    "sensor.r1": engineResultState({
+      rule_id: "r-group",
+      actions: [{ kind: "cover_close", target: "", group: "gAll" }],
+    }),
+    "sensor.g1": engineSummaryState({}),
+  });
+  const egMap = { gAll: { name: "全部上捲揚", members: ["cover.dong_shang_juan_yang"] } };
+  const withMap = matchEngineRules({ id: "cover.dong_shang_juan_yang", side: "東", level: "up" }, engine, egMap);
+  assert.equal(withMap.length, 1);
+  assert.equal(withMap[0].id, "r-group");
+  assert.deepEqual(withMap[0].actions[0].members, ["cover.dong_shang_juan_yang"]);
+  const noMap = matchEngineRules({ id: "cover.dong_shang_juan_yang", side: "東", level: "up" }, engine);
+  assert.deepEqual(noMap, []); // graceful degrade: target-only
+});
+
+test("engineActionText with egMap: group resolves to name+members; gid fallback without", () => {
+  const a = { kind: "cover_close", target: "", group: "gAll" };
+  assert.ok(engineActionText(a, { gAll: { name: "全部上捲揚", members: ["cover.a", "cover.b"] } }).includes("實體群組「全部上捲揚」（cover.a、cover.b）"));
+  assert.ok(engineActionText(a, null).includes("實體群組 gAll"));
+  assert.ok(engineActionText({ kind: "cover_open", target: "cover.x" }).includes("cover.x"));
+});
+
+test("attachEngine with egMap: feed includes group-action records; groups join summary×result; relevance gate", () => {
+  const states = {
+    ...fakeStates(),
+    "sensor.r1": engineResultState({ rule_id: "r-group", matched: false, actions: [{ kind: "cover_close", target: "", group: "gAll" }] }),
+    "sensor.r2": engineResultState({ rule_id: "r-other", group_id: "g2", actions: [{ kind: "cover_close", target: "cover.other_zone" }] }),
+    "sensor.g1": engineSummaryState({
+      rules: [
+        { id: "r-group", name: "群組關閉規則", enabled: true, lane: "control", trigger: "level", matched: false, last_fired: null, fired_count: 0 },
+        { id: "r-east", name: "上強風關閉-east", enabled: true, lane: "control", trigger: "level", matched: true, last_fired: 1797929067.15, fired_count: 1 },
+      ],
+    }),
+    "sensor.g2": engineSummaryState({
+      group_id: "g2", name: "其他區",
+      rules: [{ id: "r-other", name: "其他規則", enabled: true, lane: "control", trigger: "level", matched: false, last_fired: null, fired_count: 0 }],
+    }),
+    "sensor.feed": engineFeedState({
+      recent: [{
+        ts: 1797929067.15, group_id: "g1", group: "捲揚測試", rule_id: "r-group", rule: "群組關閉規則",
+        lane: "control", edge: false, cooldown_skipped: false,
+        conditions: [{ kind: "compare", sensor: "sensor.wind", op: "ge", target_kind: "threshold", target: { threshold_id: "th_wind" }, resolved: 10, current: "12", matched: true }],
+        actions: [{ index: 0, kind: "cover_close", target: "", group: "gAll", status: "record-only", detail: "", feedback: "" }],
+        fired_count: 1,
+      }],
+    }),
+  };
+  const egMap = { gAll: { name: "全部上捲揚", members: ["cover.dong_shang_juan_yang"] } };
+  const vm = resolveRollup({ states }, {}, egMap);
+  // ③ feed filter fix: the group-action record now passes (the old target-only filter dropped it)
+  assert.equal(vm.engine.feed.length, 1);
+  assert.equal(vm.engine.feed[0].recOnly, true);
+  assert.equal(vm.engine.feed[0].conds.length, 1);
+  assert.ok(vm.engine.feed[0].n.includes("實體群組「全部上捲揚」"));
+  // groups join: g1 relevant (its group action touches an east cover via egMap); g2 dropped (targets another zone)
+  assert.equal(vm.engine.groups.length, 1);
+  assert.equal(vm.engine.groups[0].groupId, "g1");
+  assert.equal(vm.engine.groups[0].rules.length, 2); // the summary lists both rules of g1
+  const grp = vm.engine.groups[0].rules.find((r) => r.id === "r-group");
+  assert.equal(grp.acts.length, 1);
+  assert.equal(grp.chips.length, 2); // joined from the result sensor's condition snapshots
+  // byRollup/pill path: the group rule now matches the east roll-up (v0.29.0 ⑤)
+  const east = vm.rollups.find((r) => r.id === "cover.dong_shang_juan_yang");
+  assert.ok(vm.engine.byRollup[east.key].rules.some((r) => r.id === "r-group"));
+});
+
+test("attachEngine without egMap: groups drop group-only relevance; feed drops group records (graceful degrade)", () => {
+  const states = {
+    ...fakeStates(),
+    "sensor.r1": engineResultState({ rule_id: "r-group", matched: false, actions: [{ kind: "cover_close", target: "", group: "gAll" }] }),
+    "sensor.g1": engineSummaryState({ rules: [{ id: "r-group", name: "群組關閉規則", enabled: true, lane: "control", trigger: "level", matched: false, last_fired: null, fired_count: 0 }] }),
+    "sensor.feed": engineFeedState({
+      recent: [{
+        ts: 1797929067.15, group_id: "g1", group: "捲揚測試", rule_id: "r-group", rule: "群組關閉規則",
+        lane: "control", edge: false, cooldown_skipped: false, conditions: [],
+        actions: [{ index: 0, kind: "cover_close", target: "", group: "gAll", status: "record-only" }],
+        fired_count: 1,
+      }],
+    }),
+  };
+  const vm = resolveRollup({ states }, {}); // no egMap
+  assert.equal(vm.engine.groups.length, 0); // group-only rule can't tie to the card
+  assert.equal(vm.engine.feed.length, 0); // group record dropped (pre-fix behaviour preserved without the map)
 });

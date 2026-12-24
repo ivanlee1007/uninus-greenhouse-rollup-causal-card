@@ -159,12 +159,15 @@ export const DEFAULT_CONFIG = Object.freeze({
     s2_low_temp: "input_number.down_lift_s2_low_temp_th",
   }),
 
-  // Automation prefixes per level, for the (best-effort) recent-action feed and
-  // the auto on/total pill.
+  // Automation prefixes per level, for the (best-effort) recent-action feed.
   feed_prefixes: Object.freeze({
     up: Object.freeze(["automation.up_lift_"]),
     down: Object.freeze(["automation.down_lift_", "automation.xia_juan_yang_"]),
   }),
+  // v0.27.0: rule-engine group auto-control switches, rendered as clickable
+  // header pills (one per configured group). Entries: {entity, label?}. The
+  // old automation on/total count pill was removed together with this feature.
+  auto_switches: Object.freeze([]),
   feed_max: 3,
   show_rules: true,
   hover_reasons: true,
@@ -292,6 +295,7 @@ export function normalizeConfig(raw) {
     rollups: resolveRollups(c),
     th,
     feed_prefixes: DEFAULT_CONFIG.feed_prefixes,
+    auto_switches: resolveAutoSwitchConfigs(c),
     feed_max: Math.max(1, Math.min(8, num(c.feed_max, DEFAULT_CONFIG.feed_max))),
     show_rules: bool(c.show_rules, true),
     hover_reasons: bool(c.hover_reasons, true),
@@ -313,6 +317,53 @@ export function getStubConfig() {
     out_humd: c.out_humd,
     th: { ...c.th },
   };
+}
+
+// Config parsing for the v0.27.0 auto-control switch pills: keep valid,
+// deduplicated entries; drop junk silently (the editor only produces valid
+// rows; YAML users get the same lenient normalization as every other field).
+function resolveAutoSwitchConfigs(c) {
+  const raw = Array.isArray(c.auto_switches) ? c.auto_switches : [];
+  const out = [];
+  const seen = new Set();
+  for (const it of raw) {
+    if (!it || typeof it !== "object") continue;
+    const entity = typeof it.entity === "string" ? it.entity.trim() : "";
+    if (!isEntity(entity) || seen.has(entity)) continue;
+    seen.add(entity);
+    const label = typeof it.label === "string" ? it.label.trim() : "";
+    out.push(label ? { entity, label } : { entity });
+  }
+  return out;
+}
+
+// ---- auto-control switch pills (v0.27.0) ----
+//
+// Pure state reader for the clickable header pills: one per configured
+// rule-engine group auto-control switch. State comes straight from the switch
+// entity — on = 自動 (armed), off = 手動 (paused), anything else
+// (missing/unavailable/unknown) = inert 無法判定. The click handling
+// (switch.turn_on / turn_off + confirm dialog) lives in card.js; this layer
+// only reads.
+export function resolveAutoSwitches(cfg, states) {
+  const out = [];
+  for (const sw of (cfg && cfg.auto_switches) || []) {
+    const s = states && states[sw.entity];
+    const st = s && typeof s.state === "string" ? s.state : null;
+    let state = "unknown";
+    if (!s) state = "missing";
+    else if (st === "on") state = "on";
+    else if (st === "off") state = "off";
+    // Label chain: configured label → friendly_name minus the engine's
+    // 「自動控制」 suffix → entity id.
+    let label = (sw.label || "").trim();
+    if (!label && s && s.attributes && typeof s.attributes.friendly_name === "string") {
+      label = s.attributes.friendly_name.replace(/\s*自動控制\s*$/, "").trim();
+    }
+    if (!label) label = sw.entity;
+    out.push({ entity: sw.entity, label, state });
+  }
+  return out;
 }
 
 // ---- hass adapters ----
@@ -436,8 +487,9 @@ export function resolveRollup(hass, rawConfig) {
     if (!cell || r.order < cell.order) covers[r.level][r.side] = r;
   }
 
-  // Auto on/total per level + best-effort recent-action feed
-  const auto = { up: { on: 0, total: 0 }, down: { on: 0, total: 0 } };
+  // Best-effort recent-action feed. (v0.27.0: the old automation on/total
+  // count and its header pill were removed — the header now shows the
+  // configured rule-engine auto-control switch pills instead.)
   const feed = { up: [], down: [] };
   const allStates = states;
   for (const level of ["up", "down"]) {
@@ -450,8 +502,6 @@ export function resolveRollup(hass, rawConfig) {
       const friendly = s.attributes && typeof s.attributes.friendly_name === "string" ? s.attributes.friendly_name : "";
       const lt = s.attributes && typeof s.attributes.last_triggered === "string" ? s.attributes.last_triggered : null;
       matched.push({ eid, friendly, state: s.state, lastTriggered: lt });
-      auto[level].total += 1;
-      if (s.state === "on") auto[level].on += 1;
     }
     matched
       .filter((m) => m.lastTriggered)
@@ -477,7 +527,7 @@ export function resolveRollup(hass, rawConfig) {
   }
   if (snapshotMax) snapshot = fmtLocalStamp(snapshotMax);
 
-  const vm = { cfg, level: cfg.level, north_dir: cfg.north_dir, wind: { ms: windMs, dirText: windDirText, dir: windDir }, rain: { text: rainText, raining, boolOn: rainBool === "on", mismatch: rainMismatch }, out: { t: outT, h: outH }, zones, th, covers, rollups, auto, feed, snapshot };
+  const vm = { cfg, level: cfg.level, north_dir: cfg.north_dir, wind: { ms: windMs, dirText: windDirText, dir: windDir }, rain: { text: rainText, raining, boolOn: rainBool === "on", mismatch: rainMismatch }, out: { t: outT, h: outH }, zones, th, covers, rollups, autoSwitches: resolveAutoSwitches(cfg, states), feed, snapshot };
   // Attach the engine layer (read-only): when rule-engine sensors are
   // present they fill vm.engine (drive-side causality only — verdicts and
   // provenance stay on the self-computed pass above).

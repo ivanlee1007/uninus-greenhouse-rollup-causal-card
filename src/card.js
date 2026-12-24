@@ -203,9 +203,27 @@ const STYLES = `
   .hdr .sub{font-size:calc(var(--fs)*0.6);color:var(--sec);margin-top:2px}
   .hdr .pills{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
   .hp{font-size:calc(var(--fs)*0.6);font-weight:700;padding:3px 9px;border-radius:999px;white-space:nowrap}
-  .hp.auto{background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--green)}
-  .causal-card.theme-dark .hp.auto{background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--sec)}
   .hp.idle{background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--sec)}
+  /* v0.27.0 auto-control switch pills — clickable, one per configured group */
+  button.hp.asw{border:0;font-family:inherit;cursor:pointer;transition:filter .12s,transform .08s}
+  button.hp.asw:hover{filter:brightness(1.08)}
+  button.hp.asw:active{transform:scale(.96)}
+  button.hp.asw:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  button.hp.asw:disabled{cursor:default;opacity:.6}
+  .hp.asw-on{background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--green)}
+  .causal-card.theme-dark .hp.asw-on{background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--sec)}
+  .hp.asw-off{background:color-mix(in srgb,var(--text) 10%,transparent);color:var(--sec)}
+  .hp.asw-unknown{background:color-mix(in srgb,var(--text) 5%,transparent);color:var(--sec);border:1px dashed color-mix(in srgb,var(--text) 28%,transparent);padding:2px 8px}
+  .auto-confirm-overlay{position:absolute;inset:0;z-index:60;display:grid;place-items:center;border-radius:16px}
+  .auto-confirm-backdrop{position:absolute;inset:0;background:rgba(15,30,40,.5);border-radius:16px}
+  .auto-confirm-dialog{position:relative;z-index:1;width:min(300px,88%);padding:14px 16px;border-radius:12px;background:var(--card-bg);border:1px solid var(--divider);box-shadow:0 10px 30px rgba(0,0,0,.25)}
+  .auto-confirm-dialog h3{margin:0 0 6px;font-size:calc(var(--fs)*0.8);color:var(--text)}
+  .auto-confirm-dialog p{margin:0 0 8px;font-size:calc(var(--fs)*0.64);color:var(--sec);line-height:1.55}
+  .auto-confirm-dialog .scope{margin:0 0 10px;font-size:calc(var(--fs)*0.58);font-weight:700;color:var(--amber);word-break:break-all}
+  .auto-confirm-actions{display:flex;gap:8px;justify-content:flex-end}
+  .auto-confirm-actions button{font:inherit;font-size:calc(var(--fs)*0.64);font-weight:700;padding:6px 13px;border-radius:8px;border:1px solid var(--divider);background:var(--sub-bg);color:var(--text);cursor:pointer}
+  .auto-confirm-actions .confirm-off{background:var(--red);border-color:var(--red);color:#fff}
+  .auto-confirm-actions button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 
   .verdict{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-radius:11px;padding:8px 12px;margin-bottom:10px;font-size:calc(var(--fs)*0.76);font-weight:800;background:color-mix(in srgb,var(--red) 10%,transparent);border:1px solid color-mix(in srgb,var(--red) 30%,transparent);color:var(--red)}
   .verdict.ok{background:color-mix(in srgb,var(--green) 10%,transparent);border-color:color-mix(in srgb,var(--green) 30%,transparent);color:var(--green)}
@@ -333,6 +351,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._engineFeedOpen = false; // engine-hit drawer open/closed — persisted across re-renders
     this._dragging = false; // a chip drag is in progress — suppresses hass re-renders
     this._restored = false; // whether this editor instance has resumed EDIT_STATE view state
+    this._confirmAutoOff = null; // pending 「關閉自動控制」 confirmation {entity,label} — survives re-renders
+    this._autoPending = false; // an auto-control service call is in flight — pills locked
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${STYLES}</style><div class="causal-card" part="card"></div>`;
     this._cardEl = root.querySelector(".causal-card");
@@ -448,6 +468,82 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._render();
   }
 
+  // ---- v0.27.0: rule-engine auto-control switch pills (the card's only
+  // write path — switch.turn_on/turn_off on user-configured entities; the
+  // verdict/provenance/feed layers stay read-only). ----
+  _aswPills(vm) {
+    const list = (vm && vm.autoSwitches) || [];
+    if (!list.length) return "";
+    return list
+      .map((sw) => {
+        const txt = sw.state === "on" ? "自動" : sw.state === "off" ? "手動" : "無法判定";
+        const cls = sw.state === "on" ? "asw-on" : sw.state === "off" ? "asw-off" : "asw-unknown";
+        const body = esc(sw.label) + "·" + txt;
+        if (sw.state !== "on" && sw.state !== "off") {
+          return '<span class="hp asw ' + cls + '" title="自動控制狀態無法判定（實體不存在或 unavailable）">' + body + "</span>";
+        }
+        const tip = sw.state === "on" ? "點擊關閉自動控制" : "點擊開啟自動控制";
+        const dis = this._autoPending ? " disabled" : "";
+        return (
+          '<button type="button" class="hp asw ' + cls + '" data-asw="' + esc(sw.entity) + '"' +
+          ' aria-pressed="' + (sw.state === "on" ? "true" : "false") + '" title="' + tip + '"' + dis + ">" +
+          body + "</button>"
+        );
+      })
+      .join("");
+  }
+  _onAswClick(entity) {
+    if (this._autoPending) return;
+    const sw = ((this._vm && this._vm.autoSwitches) || []).find((s) => s.entity === entity);
+    if (!sw || (sw.state !== "on" && sw.state !== "off")) return;
+    if (sw.state === "on") {
+      // Turning auto control OFF pauses the group's control lane — confirm first.
+      this._confirmAutoOff = { entity: sw.entity, label: sw.label };
+      this._render();
+    } else {
+      this._commitAsw(sw.entity, true);
+    }
+  }
+  _commitAswOff() {
+    const c = this._confirmAutoOff;
+    this._confirmAutoOff = null;
+    if (!c) { this._render(); return; }
+    this._commitAsw(c.entity, false);
+  }
+  async _commitAsw(entity, turnOn) {
+    if (!this._hass || this._autoPending) { this._render(); return; }
+    this._autoPending = true;
+    this._render();
+    try {
+      await this._hass.callService("switch", turnOn ? "turn_on" : "turn_off", { entity_id: entity });
+    } catch (error) {
+      this.dispatchEvent(new CustomEvent("hass-notification", {
+        detail: { message: "自動控制" + (turnOn ? "啟用" : "停用") + "失敗：" + (error && error.message ? error.message : error) },
+        bubbles: true, composed: true,
+      }));
+    } finally {
+      this._autoPending = false;
+      this._render();
+    }
+  }
+  _renderAswConfirm() {
+    const c = this._confirmAutoOff;
+    if (!c) return "";
+    return (
+      '<div class="auto-confirm-overlay">' +
+      '<div class="auto-confirm-backdrop" data-asw-cancel="1"></div>' +
+      '<div class="auto-confirm-dialog" role="dialog" aria-modal="true" aria-label="關閉自動控制確認">' +
+      "<h3>關閉自動控制？</h3>" +
+      "<p>【" + esc(c.label) + "】的自動控制將關閉：規則命中仍會記錄，但不會驅動設備（控制軌暫停）；研判軌不受影響。</p>" +
+      "<p>重新開啟後不會立即驅動——下次評估才接手。</p>" +
+      '<div class="scope">⚠ ' + esc(c.entity) + "</div>" +
+      '<div class="auto-confirm-actions">' +
+      '<button type="button" class="confirm-off" data-asw-confirm="1">確認關閉</button>' +
+      '<button type="button" data-asw-cancel="1">取消</button>' +
+      "</div></div></div>"
+    );
+  }
+
   _render() {
     if (!this._cardEl) return;
     const inEditor = this._inCardEditor();
@@ -494,7 +590,8 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       this._detail(vm, level) +
       this._feed(vm, level) +
       this._engineFeed(vm) +
-      (this._config.show_rules ? this._rules(level) : "");
+      (this._config.show_rules ? this._rules(level) : "") +
+      this._renderAswConfirm();
     // User-customizable strip colors: open = fill, close = track. Empty/invalid →
     // fall back to the theme defaults defined as --strip-open/--strip-close above.
     const hexOk = /^#[0-9a-fA-F]{3,8}$/;
@@ -552,6 +649,15 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         else if (act === "lock") { EDIT_STATE.locked = !EDIT_STATE.locked; this._locked = EDIT_STATE.locked; }
         this._render();
       });
+    });
+    // v0.27.0 auto-control switch pills + off-confirmation dialog
+    this._cardEl.querySelectorAll("[data-asw]").forEach((btn) => {
+      btn.addEventListener("click", () => this._onAswClick(btn.dataset.asw));
+    });
+    const aswConfirm = this._cardEl.querySelector("[data-asw-confirm]");
+    if (aswConfirm) aswConfirm.addEventListener("click", () => this._commitAswOff());
+    this._cardEl.querySelectorAll("[data-asw-cancel]").forEach((el) => {
+      el.addEventListener("click", () => { this._confirmAutoOff = null; this._render(); });
     });
     // Eagerly mirror drawer state into EDIT_STATE (editor only) so a preview
     // re-creation on config-changed can resume it even if no hass re-render
@@ -649,9 +755,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
 
   _header(vm, level) {
     const title = this._config.title == null ? textDefaults(level).title : this._config.title;
-    const auto = level === "both"
-      ? { on: vm.auto.up.on + vm.auto.down.on, total: vm.auto.up.total + vm.auto.down.total }
-      : vm.auto[level];
     const sub = (vm.snapshot ? vm.snapshot + " 快照 · " : "即時 · ") + (level === "up" ? "屋簷側 4 面" : level === "down" ? "側牆 4 面" : "屋簷＋側牆 4 面");
     // Engine status pill (v0.25.0): only when engine sensors are present;
     // counts are deduplicated by rule id (one rule may target several covers).
@@ -668,7 +771,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return (
       '<div class="hdr"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="3" rx="1"/><path d="M6 6.5v8.5h12V6.5"/><path d="M6 9.5h12M6 12.5h12"/><path d="M12 15v3.4"/><circle cx="12" cy="19.6" r="1.1"/></svg>' +
       "<div><div class=\"title\">" + esc(title) + '</div><div class="sub">' + esc(sub) + "</div></div>" +
-      '<span class="pills"><span class="hp auto">自動 ' + auto.on + "/" + auto.total + '</span>' + engPill + '<span class="hp idle">唯讀</span></span></div>'
+      '<span class="pills">' + this._aswPills(vm) + engPill + '<span class="hp idle">研判唯讀</span></span></div>'
     );
   }
 

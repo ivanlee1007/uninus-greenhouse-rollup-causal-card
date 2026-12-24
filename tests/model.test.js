@@ -21,6 +21,7 @@ import {
   engineFeedItem,
   attachEngine,
   fmtEpochTime,
+  resolveAutoSwitches,
 } from "../src/model.js";
 
 // A fake hass.states mirroring the researched 靜安溫室 snapshot (2026-12-18 21:45).
@@ -151,10 +152,10 @@ test("resolveRollup reads covers for both levels with position + provenance", ()
   assert.equal(vm.covers.up["北"].posKnown, true);
 });
 
-test("resolveRollup counts auto on/total and builds a best-effort feed", () => {
+test("resolveRollup builds a best-effort feed (auto count pill removed in v0.27.0)", () => {
   const vm = resolveRollup(hass, {});
-  assert.ok(vm.auto.up.total >= 4);
-  assert.ok(vm.auto.up.on >= 1);
+  assert.equal(vm.auto, undefined); // old automation on/total count removed
+  assert.deepEqual(vm.autoSwitches, []); // nothing configured → no pills
   assert.ok(Array.isArray(vm.feed.up));
   assert.ok(vm.feed.up.length >= 1);
   // feed rows: local time + friendly name + inferred note
@@ -162,6 +163,53 @@ test("resolveRollup counts auto on/total and builds a best-effort feed", () => {
   assert.match(row.t, /^\d{2}:\d{2}$/);
   assert.ok(row.a.includes("上捲揚"));
   assert.equal(row.inf, true);
+});
+
+test("normalizeConfig parses auto_switches: valid entities, trimmed labels, dedupe, junk dropped", () => {
+  const c = normalizeConfig({
+    auto_switches: [
+      { entity: "switch.up_group_auto", label: " 上捲揚 " },
+      { entity: "switch.down_group_auto" },
+      { entity: "switch.up_group_auto", label: "dup" },
+      { entity: "Not An Entity" },
+      { entity: 42 },
+      null,
+      "switch.string_entry",
+    ],
+  });
+  assert.deepEqual(c.auto_switches, [
+    { entity: "switch.up_group_auto", label: "上捲揚" },
+    { entity: "switch.down_group_auto" },
+  ]);
+  assert.deepEqual(normalizeConfig({}).auto_switches, []);
+  assert.deepEqual(normalizeConfig({ auto_switches: "nope" }).auto_switches, []);
+});
+
+test("resolveAutoSwitches maps switch states and the label chain", () => {
+  const states = {
+    "switch.a_auto": { state: "on", attributes: { friendly_name: "上捲揚 自動控制" } },
+    "switch.b_auto": { state: "off", attributes: { friendly_name: "下捲揚 自動控制" } },
+    "switch.c_auto": { state: "unavailable", attributes: {} },
+    // switch.d_auto: missing entirely
+  };
+  const cfg = normalizeConfig({
+    auto_switches: [
+      { entity: "switch.a_auto" },
+      { entity: "switch.b_auto", label: "側牆群組" },
+      { entity: "switch.c_auto" },
+      { entity: "switch.d_auto" },
+    ],
+  });
+  assert.deepEqual(resolveAutoSwitches(cfg, states), [
+    { entity: "switch.a_auto", label: "上捲揚", state: "on" },
+    { entity: "switch.b_auto", label: "側牆群組", state: "off" },
+    { entity: "switch.c_auto", label: "switch.c_auto", state: "unknown" },
+    { entity: "switch.d_auto", label: "switch.d_auto", state: "missing" },
+  ]);
+  // resolveRollup wires the resolver into the view model
+  const vm = resolveRollup({ states }, cfg);
+  assert.equal(vm.autoSwitches.length, 4);
+  assert.equal(vm.autoSwitches[0].state, "on");
 });
 
 test("windwardSides marks the full windward sector (NE wind → 北+東) for both levels", () => {

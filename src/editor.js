@@ -257,6 +257,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     else if (t === "th") this._ed.appendChild(this._secTh());
     else if (t === "rollups") this._ed.appendChild(this._secRollups());
     else if (t === "zones") this._ed.appendChild(this._secZones());
+    else if (t === "asw") this._ed.appendChild(this._secAsw());
     else this._ed.appendChild(this._secBasic());
   }
 
@@ -273,6 +274,7 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
       ["th", "門檻"],
       ["rollups", "捲揚 " + this._effRollups().length],
       ["zones", "感測站 " + this._effZones().length],
+      ["asw", "自動控制 " + this._effAutoSwitches().length],
     ];
     for (const [id, label] of tabs) {
       const b = document.createElement("button");
@@ -620,5 +622,72 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
     ord.appendChild(octl);
     box.appendChild(ord);
     return box;
+  }
+
+  // ---- v0.27.0: auto-control switch list (rule-engine group switches) ----
+  _effAutoSwitches() {
+    const raw = Array.isArray(this._config.auto_switches) ? this._config.auto_switches : [];
+    return raw
+      .filter((x) => x && typeof x === "object")
+      .map((x) => ({
+        entity: typeof x.entity === "string" ? x.entity : "",
+        label: typeof x.label === "string" ? x.label : "",
+      }));
+  }
+  _fireAutoSwitches(list) {
+    this._fire({ auto_switches: list });
+  }
+  _addAutoSwitch() {
+    const list = this._effAutoSwitches();
+    list.push({ entity: "", label: "" });
+    this._fireAutoSwitches(list);
+    this._render();
+  }
+  _removeAutoSwitch(i) {
+    const list = this._effAutoSwitches();
+    list.splice(i, 1);
+    this._fireAutoSwitches(list);
+    this._render();
+  }
+  // Text/picker handlers do NOT re-render (focus discipline — same rule as
+  // _updateRollup/_updateZone); structural add/remove re-render explicitly.
+  _updateAutoSwitch(i, patch) {
+    const list = this._effAutoSwitches().map((x, idx) => (idx === i ? { ...x, ...patch } : x));
+    this._fireAutoSwitches(list);
+  }
+  _secAsw() {
+    const sec = this._section("自動控制開關（規則引擎）");
+    const hint = document.createElement("div");
+    hint.className = "hint";
+    hint.textContent = "設定規則引擎各群組的「自動控制」switch 實體（規則引擎會為每個群組建立一顆，名稱「{群組名} 自動控制」）。頁首會顯示每組一顆的自動／手動膠囊，可直接點擊切換；關閉前需確認，重新開啟不會立即驅動。留空＝不顯示膠囊。";
+    sec.appendChild(hint);
+    const list = this._effAutoSwitches();
+    list.forEach((sw, i) => {
+      const box = document.createElement("div");
+      box.className = "zone";
+      const head = document.createElement("div");
+      head.className = "zone-head";
+      const title = document.createElement("span");
+      title.className = "zone-title";
+      title.textContent = (sw.label || "").trim() || (sw.entity || "自動控制 " + (i + 1));
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn del-btn";
+      del.textContent = "🗑 刪除";
+      del.addEventListener("click", () => this._removeAutoSwitch(i));
+      head.appendChild(title);
+      head.appendChild(del);
+      box.appendChild(head);
+      box.appendChild(this._text("標籤（留白＝用實體名稱）", sw.label, (v) => this._updateAutoSwitch(i, { label: v }), "留白＝用實體名稱"));
+      box.appendChild(this._picker("自動控制 switch", sw.entity, (v) => this._updateAutoSwitch(i, { entity: v }), ["switch"]));
+      sec.appendChild(box);
+    });
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "btn add-btn";
+    add.textContent = "＋ 新增自動控制開關";
+    add.addEventListener("click", () => this._addAutoSwitch());
+    sec.appendChild(add);
+    return sec;
   }
 }

@@ -4,7 +4,7 @@
 // (dispatches `config-changed`); nothing here writes to Home Assistant. Uses the
 // native ha-entity-picker / ha-textfield frontend elements.
 
-import { THEME_OPTIONS, SIDES, DEFAULT_CONFIG, EDIT_STATE, resolveRollups, textDefaults } from "./model.js";
+import { THEME_OPTIONS, FONT_LEVEL_OPTIONS, SIDES, DEFAULT_CONFIG, EDIT_STATE, resolveRollups, textDefaults } from "./model.js";
 
 const esc = (s) =>
   String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -304,6 +304,9 @@ export class UninusGreenhouseRollupCausalCardEditor extends HTMLElement {
       { value: "left", label: "左為北" },
     ], (v) => this._fire({ north_dir: v })));
     basic.appendChild(this._select("主題", c.theme || "auto", THEME_OPTIONS, (v) => this._fire({ theme: v })));
+    // v0.30.0: font-scale levels for the verdict banner and the 命中紀錄 page
+    basic.appendChild(this._select("裁決橫幅文字", c.verdict_font || "m", FONT_LEVEL_OPTIONS, (v) => this._fire({ verdict_font: v })));
+    basic.appendChild(this._select("命中紀錄文字", c.hit_font || "m", FONT_LEVEL_OPTIONS, (v) => this._fire({ hit_font: v })));
     basic.appendChild(this._colorRow("全開啟顏色（填充）", c.open_color, "#a5d6a7", (v) => this._fire({ open_color: v })));
     basic.appendChild(this._colorRow("全關閉顏色（底軌）", c.close_color, "#37474f", (v) => this._fire({ close_color: v })));
     const td = textDefaults(c.level);

@@ -171,7 +171,21 @@ export const DEFAULT_CONFIG = Object.freeze({
   feed_max: 3,
   show_rules: true,
   hover_reasons: true,
+
+  // v0.30.0: user-selectable text-scale levels for the verdict banner and the
+  // 命中紀錄 page (editor 基本 tab; values map to FONT_LEVELS multipliers).
+  verdict_font: "m",
+  hit_font: "m",
 });
+
+// v0.30.0: discrete font-scale levels (multipliers over the card's --fs base).
+export const FONT_LEVELS = Object.freeze({ s: 0.85, m: 1, l: 1.15, xl: 1.35 });
+export const FONT_LEVEL_OPTIONS = Object.freeze([
+  { value: "s", label: "小" },
+  { value: "m", label: "中（預設）" },
+  { value: "l", label: "大" },
+  { value: "xl", label: "特大" },
+]);
 
 // Resolve the sensor-station list. A user-provided `zones` array is the source
 // of truth (variable count, 1..N stations); when absent/empty we fall back to the
@@ -298,6 +312,8 @@ export function normalizeConfig(raw) {
     feed_max: Math.max(1, Math.min(8, num(c.feed_max, DEFAULT_CONFIG.feed_max))),
     show_rules: bool(c.show_rules, true),
     hover_reasons: bool(c.hover_reasons, true),
+    verdict_font: Object.prototype.hasOwnProperty.call(FONT_LEVELS, c.verdict_font) ? c.verdict_font : "m",
+    hit_font: Object.prototype.hasOwnProperty.call(FONT_LEVELS, c.hit_font) ? c.hit_font : "m",
   };
 }
 
@@ -584,7 +600,11 @@ export function computeVerdict(level, vm) {
   const range = zoneTempRange(vm);
   // pills = [{k, t, type}] rendered as colored capsules; sub = pills joined (compat/tests).
   const mk = (pl, st, head) => ({ st, head, pills: pl, sub: pl.map((x) => (x.k ? `${x.k} ${x.t}` : x.t)).join(" · ") });
-  const windPill = (tail) => (wind.length ? { k: "迎風", t: `${wind.join("·")}側 · ${tail}`, type: "windward" } : { k: "", t: "無迎風側", type: "windward" });
+  // v0.30.0 (user): conditional wording — the pill states the windward FACT
+  // (e.g. 北側迎風); the strong-wind consequence moves to the hover title.
+  const windPill = () => (wind.length
+    ? { k: "", t: `${wind.join("·")}側迎風`, type: "windward", title: `${wind.join("·")}側為強風關閉標的側` }
+    : { k: "", t: "無迎風側", type: "windward" });
   const pills = [];
 
   if (level === "up") {
@@ -599,9 +619,9 @@ export function computeVerdict(level, vm) {
       { k: "", t: "沒下雨", type: "rain" },
       vm.wind.ms === null ? { k: "風速", t: "無風速數據", type: "na" } : vm.th.upWind === null ? { k: "風速", t: "閾值未設定", type: "na" } : { k: "風速", t: "未達關閉線", type: "wind" },
       !range ? { k: "區溫", t: "無感測數據", type: "na" } : low === null ? { k: "區溫", t: "閾值未設定", type: "na" } : { k: "區溫", t: "達開啟閘門", type: "temp" },
-      windPill("強風關閉目標"),
+      windPill(),
     ], "ok", "可開啟");
-    pills.push(windPill("強風關閉目標"));
+    pills.push(windPill());
     return mk(pills, "blocked", "開啟受阻");
   }
 

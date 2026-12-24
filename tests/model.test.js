@@ -24,6 +24,7 @@ import {
   egMembers,
   actionCovers,
   engineActionText,
+  FONT_LEVELS,
 } from "../src/model.js";
 
 // A fake hass.states mirroring the researched 靜安溫室 snapshot (2026-12-18 21:45).
@@ -241,6 +242,24 @@ test("computeVerdict: up level ok when wind below line and zones warm", () => {
   const v = computeVerdict("up", vm);
   assert.equal(v.st, "ok");
   assert.equal(v.head, "可開啟");
+});
+
+test("computeVerdict: windward pill = conditional 側迎風 wording + strong-wind hover title (v0.30.0)", () => {
+  const vm = resolveRollup(hass, {}); // fakeStates wind_dir = 東
+  const v = computeVerdict("up", vm);
+  const wp = v.pills.find((x) => x.type === "windward");
+  assert.ok(wp, "windward pill missing");
+  assert.equal(wp.t, "東側迎風");
+  assert.equal(wp.title, "東側為強風關閉標的側");
+  assert.ok(!wp.t.includes("強風"), "visible text must not assert current strong wind");
+});
+
+test("normalizeConfig: verdict_font / hit_font sanitize to font levels (v0.30.0)", () => {
+  assert.equal(normalizeConfig({}).verdict_font, "m");
+  assert.equal(normalizeConfig({}).hit_font, "m");
+  assert.equal(normalizeConfig({ verdict_font: "xl", hit_font: "s" }).verdict_font, "xl");
+  assert.equal(normalizeConfig({ verdict_font: "huge", hit_font: 3 }).hit_font, "m");
+  assert.equal(FONT_LEVELS.l, 1.15);
 });
 
 test("computeVerdict: down level guard exempt when wind < s1", () => {

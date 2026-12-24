@@ -21,6 +21,7 @@ import {
   textDefaults,
   fmtEpochTime,
   OP_SYMBOL,
+  FONT_LEVELS,
 } from "./model.js";
 
 const esc = (s) =>
@@ -235,13 +236,20 @@ const STYLES = `
   .rl-more:hover{color:var(--text);border-color:var(--sec)}
   .rl-foot{font-size:calc(var(--fs)*0.55);color:var(--sec);margin-top:8px;line-height:1.6}
   .hp-body{margin-top:2px}
-  .hp-title{font-size:calc(var(--fs)*0.9);font-weight:800;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:4px 0 2px}
-  .hp-title .hp-sub{font-size:calc(var(--fs)*0.58);font-weight:600;color:var(--sec)}
-  .hp-rule{border:1px solid color-mix(in srgb,#7b1fa2 40%,transparent);border-radius:8px;padding:7px 9px;margin:5px 0;font-size:calc(var(--fs)*0.64);background:color-mix(in srgb,#7b1fa2 4%,transparent)}
-  .hp-meta{font-size:calc(var(--fs)*0.56);color:var(--sec);margin-top:3px}
+  .hp-title{font-size:calc(var(--fs)*0.9*var(--hf-k,1));font-weight:800;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:4px 0 2px}
+  .hp-title .hp-sub{font-size:calc(var(--fs)*0.58*var(--hf-k,1));font-weight:600;color:var(--sec)}
+  .hp-rule{border:1px solid color-mix(in srgb,#7b1fa2 40%,transparent);border-radius:8px;padding:7px 9px;margin:5px 0;font-size:calc(var(--fs)*0.64*var(--hf-k,1));background:color-mix(in srgb,#7b1fa2 4%,transparent)}
+  .hp-meta{font-size:calc(var(--fs)*0.56*var(--hf-k,1));color:var(--sec);margin-top:3px}
   .hp-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
-  .hp-act{display:block;font-size:calc(var(--fs)*0.58);color:var(--sec);margin-top:5px;line-height:1.6}
-  .hp-foot{font-size:calc(var(--fs)*0.55);color:var(--sec);margin-top:10px;line-height:1.7}
+  .hp-act{display:block;font-size:calc(var(--fs)*0.58*var(--hf-k,1));color:var(--sec);margin-top:5px;line-height:1.6}
+  .hp-foot{font-size:calc(var(--fs)*0.55*var(--hf-k,1));color:var(--sec);margin-top:10px;line-height:1.7}
+  /* v0.30.0: hit-page-only scale overrides for classes shared with the rules drawer */
+  .hp-body .rl-status{font-size:calc(var(--fs)*0.62*var(--hf-k,1))}
+  .hp-body .rl-hint{font-size:calc(var(--fs)*0.58*var(--hf-k,1))}
+  .hp-body .rl-sec{font-size:calc(var(--fs)*0.58*var(--hf-k,1))}
+  .hp-body .rl-empty{font-size:calc(var(--fs)*0.6*var(--hf-k,1))}
+  .hp-body .rl-more{font-size:calc(var(--fs)*0.6*var(--hf-k,1))}
+  .hp-body .chip{font-size:calc(var(--fs)*0.6*var(--hf-k,1))}
   .auto-confirm-overlay{position:absolute;inset:0;z-index:60;display:grid;place-items:center;border-radius:16px}
   .auto-confirm-backdrop{position:absolute;inset:0;background:rgba(15,30,40,.5);border-radius:16px}
   .auto-confirm-dialog{position:relative;z-index:1;width:min(300px,88%);padding:14px 16px;border-radius:12px;background:var(--card-bg);border:1px solid var(--divider);box-shadow:0 10px 30px rgba(0,0,0,.25)}
@@ -253,12 +261,12 @@ const STYLES = `
   .auto-confirm-actions .confirm-off{background:var(--red);border-color:var(--red);color:#fff}
   .auto-confirm-actions button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 
-  .verdict{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-radius:11px;padding:8px 12px;margin-bottom:10px;font-size:calc(var(--fs)*0.76);font-weight:800;background:color-mix(in srgb,var(--red) 10%,transparent);border:1px solid color-mix(in srgb,var(--red) 30%,transparent);color:var(--red)}
+  .verdict{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-radius:11px;padding:8px 12px;margin-bottom:10px;font-size:calc(var(--fs)*0.76*var(--vf-k,1));font-weight:800;background:color-mix(in srgb,var(--red) 10%,transparent);border:1px solid color-mix(in srgb,var(--red) 30%,transparent);color:var(--red)}
   .verdict.ok{background:color-mix(in srgb,var(--green) 10%,transparent);border-color:color-mix(in srgb,var(--green) 30%,transparent);color:var(--green)}
   .verdict.partial{background:color-mix(in srgb,var(--amber) 12%,transparent);border-color:color-mix(in srgb,var(--amber) 32%,transparent);color:var(--amber)}
   .causal-card.theme-dark .verdict.ok{background:color-mix(in srgb,var(--text) 7%,transparent);border-color:var(--divider);color:var(--sec)}
   .verdict .v-head{display:flex;align-items:center;gap:6px;flex:0 0 auto;white-space:nowrap}
-  .vpill{display:inline-flex;flex:0 0 auto;align-items:center;font-size:calc(var(--fs)*0.62);font-weight:600;line-height:1.35;padding:3px 9px;border-radius:999px;white-space:nowrap;border:1px solid transparent;color:var(--sec)}
+  .vpill{display:inline-flex;flex:0 0 auto;align-items:center;font-size:calc(var(--fs)*0.62*var(--vf-k,1));font-weight:600;line-height:1.35;padding:3px 9px;border-radius:999px;white-space:nowrap;border:1px solid transparent;color:var(--sec)}
   .vpill b{font-weight:800}
   .vpill.p-wind{background:color-mix(in srgb,var(--primary) 13%,var(--card-bg));border-color:color-mix(in srgb,var(--primary) 38%,var(--card-bg))}
   .vpill.p-wind b{color:var(--primary)}
@@ -266,11 +274,14 @@ const STYLES = `
   .vpill.p-temp b{color:var(--red)}
   .vpill.p-windward{background:color-mix(in srgb,var(--amber) 15%,var(--card-bg));border-color:color-mix(in srgb,var(--amber) 38%,var(--card-bg))}
   .vpill.p-windward b{color:var(--amber)}
+  /* v0.30.0: unified green "pass" style for every pill in the ok state */
+  .vpill.p-pass{background:color-mix(in srgb,var(--green) 13%,var(--card-bg));border-color:color-mix(in srgb,var(--green) 38%,var(--card-bg));color:color-mix(in srgb,var(--green) 85%,var(--text))}
+  .vpill.p-pass b{color:var(--green)}
   .vpill.p-rain{background:color-mix(in srgb,#3d94ad 13%,var(--card-bg));border-color:color-mix(in srgb,#3d94ad 36%,var(--card-bg))}
   .vpill.p-rain b{color:color-mix(in srgb,#3d94ad 85%,var(--text))}
   .vpill.p-na{background:color-mix(in srgb,var(--text) 7%,var(--card-bg));border-color:color-mix(in srgb,var(--text) 18%,var(--card-bg));color:var(--sec)}
   .vpill.p-na b{color:var(--sec)}
-  .verdict .v-tag{font-size:calc(var(--fs)*0.58);font-weight:800;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,currentColor 16%,transparent)}
+  .verdict .v-tag{font-size:calc(var(--fs)*0.58*var(--vf-k,1));font-weight:800;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,currentColor 16%,transparent)}
 
   .plan-scroll{overflow-x:auto;margin-bottom:8px}
   .layout-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
@@ -334,7 +345,7 @@ const STYLES = `
   .fact-badge{font-size:calc(var(--fs)*0.55);font-weight:800;padding:1.5px 7px;border-radius:999px;background:color-mix(in srgb,var(--amber) 15%,transparent);color:var(--amber)}
 
   .feed{display:flex;flex-direction:column;gap:2px;margin-bottom:9px}
-  .feed-row{display:grid;grid-template-columns:auto 1fr;gap:9px;align-items:baseline;padding:5px 8px;border-radius:8px;font-size:calc(var(--fs)*0.68)}
+  .feed-row{display:grid;grid-template-columns:auto 1fr;gap:9px;align-items:baseline;padding:5px 8px;border-radius:8px;font-size:calc(var(--fs)*0.68*var(--hf-k,1))}
   .feed-row:nth-child(odd){background:color-mix(in srgb,var(--text) 3%,transparent)}
   .feed-row .f-t{font-weight:800;color:var(--sec);font-variant-numeric:tabular-nums;white-space:nowrap}
   .feed-row .f-a{font-weight:700}
@@ -719,6 +730,10 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     else this._cardEl.style.removeProperty("--strip-open");
     if (hexOk.test(cc)) this._cardEl.style.setProperty("--strip-close", cc);
     else this._cardEl.style.removeProperty("--strip-close");
+    // v0.30.0: font-scale levels for the verdict banner (--vf-k) and the
+    // 命中紀錄 page (--hf-k); every size inside those blocks multiplies by them.
+    this._cardEl.style.setProperty("--vf-k", String(FONT_LEVELS[this._config.verdict_font] || 1));
+    this._cardEl.style.setProperty("--hf-k", String(FONT_LEVELS[this._config.hit_font] || 1));
     this._wire();
     // A live dashboard pushes hass updates several times a second; each one re-renders
     // and wipes the transient tooltip, which read as constant flicker. Re-show the tip
@@ -926,7 +941,12 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       const ico = v.st === "blocked" ? "⛔" : v.st === "partial" ? "⚠" : "✅";
       const cls = v.st === "ok" ? "ok" : v.st === "partial" ? "partial" : "";
       const tag = level === "both" ? '<span class="v-tag">' + (lv === "up" ? "上捲揚" : "下捲揚") + "</span>" : "";
-      const pills = (v.pills || []).map((x) => '<span class="vpill p-' + esc(x.type || "wind") + '">' + (x.k ? "<b>" + esc(x.k) + "</b> " : "") + esc(x.t) + "</span>").join("");
+      // v0.30.0: in the ok state every pill renders in the unified green
+      // "pass" style (the banner + ✅ already carry the state; category colors
+      // stay for blocked/partial, where they mark the blocking gate). Pills may
+      // carry a hover title (e.g. the windward pill's strong-wind target note).
+      const pass = v.st === "ok";
+      const pills = (v.pills || []).map((x) => '<span class="vpill ' + (pass ? "p-pass" : "p-" + esc(x.type || "wind")) + '"' + (x.title ? ' title="' + esc(x.title) + '"' : "") + ">" + (x.k ? "<b>" + esc(x.k) + "</b> " : "") + esc(x.t) + "</span>").join("");
       return '<div class="verdict ' + cls + '"><div class="v-head">' + ico + " " + tag + esc(v.head) + '</div>' + pills + "</div>";
     };
     return level === "both" ? one("up") + one("down") : one(level);

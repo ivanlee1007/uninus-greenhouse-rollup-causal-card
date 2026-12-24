@@ -22,6 +22,7 @@ import {
   fmtEpochTime,
   OP_SYMBOL,
   FONT_LEVELS,
+  manualMode,
 } from "./model.js";
 
 const esc = (s) =>
@@ -277,6 +278,8 @@ const STYLES = `
   /* v0.30.0: unified green "pass" style for every pill in the ok state */
   .vpill.p-pass{background:color-mix(in srgb,var(--green) 13%,var(--card-bg));border-color:color-mix(in srgb,var(--green) 38%,var(--card-bg));color:color-mix(in srgb,var(--green) 85%,var(--text))}
   .vpill.p-pass b{color:var(--green)}
+  /* v0.30.2: manual-mode annotation (verdict advisory — nothing drives) */
+  .vpill.p-manual{background:color-mix(in srgb,var(--text) 8%,var(--card-bg));border-color:color-mix(in srgb,var(--text) 22%,var(--card-bg));color:var(--sec);border-style:dashed}
   .vpill.p-rain{background:color-mix(in srgb,#3d94ad 13%,var(--card-bg));border-color:color-mix(in srgb,#3d94ad 36%,var(--card-bg))}
   .vpill.p-rain b{color:color-mix(in srgb,#3d94ad 85%,var(--text))}
   .vpill.p-na{background:color-mix(in srgb,var(--text) 7%,var(--card-bg));border-color:color-mix(in srgb,var(--text) 18%,var(--card-bg));color:var(--sec)}
@@ -947,7 +950,12 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       // carry a hover title (e.g. the windward pill's strong-wind target note).
       const pass = v.st === "ok";
       const pills = (v.pills || []).map((x) => '<span class="vpill ' + (pass ? "p-pass" : "p-" + esc(x.type || "wind")) + '"' + (x.title ? ' title="' + esc(x.title) + '"' : "") + ">" + (x.k ? "<b>" + esc(x.k) + "</b> " : "") + esc(x.t) + "</span>").join("");
-      return '<div class="verdict ' + cls + '"><div class="v-head">' + ico + " " + tag + esc(v.head) + '</div>' + pills + "</div>";
+      // v0.30.2: manual-mode annotation — when automation is configured but no
+      // auto switch is on, the verdict is advisory only (nothing drives).
+      const note = manualMode(vm)
+        ? '<span class="vpill p-manual" title="手動模式（automation 未開啟）：裁決僅供判斷，不會自動驅動設備">只判斷</span>'
+        : "";
+      return '<div class="verdict ' + cls + '"><div class="v-head">' + ico + " " + tag + esc(v.head) + "</div>" + pills + note + "</div>";
     };
     return level === "both" ? one("up") + one("down") : one(level);
   }

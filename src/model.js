@@ -381,6 +381,13 @@ export function resolveAutoSwitches(cfg, states) {
   return out;
 }
 
+// v0.30.2: manual mode = automation configured but no auto switch is on —
+// the verdict banner then carries a 只判斷 annotation (nothing drives).
+export function manualMode(vm) {
+  const asw = (vm && vm.autoSwitches) || [];
+  return asw.length > 0 && !asw.some((s) => s && s.state === "on");
+}
+
 // ---- hass adapters ----
 function stateOf(states, id) {
   const s = states?.[id];

@@ -25,6 +25,7 @@ import {
   actionCovers,
   engineActionText,
   FONT_LEVELS,
+  manualMode,
 } from "../src/model.js";
 
 // A fake hass.states mirroring the researched 靜安溫室 snapshot (2026-12-18 21:45).
@@ -469,6 +470,15 @@ test("engineFeedItem: history chips labeled 當時; live default keeps 現在 (v
   }
   const live = engineConditionChips(conds);
   for (const c of live) assert.ok(c.txt.includes("現在"), "live chip lost 現在: " + c.txt);
+});
+
+test("manualMode: true only when switches configured and none on (v0.30.2)", () => {
+  assert.equal(manualMode({ autoSwitches: [{ state: "off" }, { state: "missing" }] }), true);
+  assert.equal(manualMode({ autoSwitches: [{ state: "unknown" }] }), true);
+  assert.equal(manualMode({ autoSwitches: [{ state: "on" }, { state: "off" }] }), false);
+  assert.equal(manualMode({ autoSwitches: [] }), false);
+  assert.equal(manualMode({}), false);
+  assert.equal(manualMode(null), false);
 });
 
 test("fmtEpochTime: epoch float -> HH:MM in local time", () => {

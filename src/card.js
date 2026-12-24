@@ -214,12 +214,13 @@ const STYLES = `
   .causal-card.theme-dark .hp.asw-on{background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--sec)}
   .hp.asw-off{background:color-mix(in srgb,var(--text) 10%,transparent);color:var(--sec)}
   .hp.asw-unknown{background:color-mix(in srgb,var(--text) 5%,transparent);color:var(--sec);border:1px dashed color-mix(in srgb,var(--text) 28%,transparent);padding:2px 8px}
-  /* v0.29.0 命中紀錄 page toggle (header pill-button) */
-  button.hp.hitpage{border:1.5px solid color-mix(in srgb,var(--primary) 45%,transparent);background:color-mix(in srgb,var(--primary) 8%,transparent);color:var(--primary);font-family:inherit;cursor:pointer;padding:2px 9px;transition:filter .12s,transform .08s}
-  button.hp.hitpage:hover{filter:brightness(1.08)}
-  button.hp.hitpage:active{transform:scale(.96)}
-  button.hp.hitpage:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
-  button.hp.hitpage.on{border-color:color-mix(in srgb,var(--green) 55%,transparent);background:color-mix(in srgb,var(--green) 12%,transparent);color:var(--green)}
+  /* v0.29.1: the engine pill IS the 命中紀錄 toggle (button, not a separate pill) */
+  button.hp.engine{border:0;font-family:inherit;cursor:pointer;transition:filter .12s,transform .08s}
+  button.hp.engine:hover{filter:brightness(1.08)}
+  button.hp.engine:active{transform:scale(.96)}
+  button.hp.engine:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  button.hp.engine.on{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
+  .causal-card.theme-dark button.hp.engine.on{background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--sec)}
   /* v0.29.0 rules-drawer slim index + 命中紀錄 page */
   .rl-body{padding:2px 0 4px}
   .rl-status{background:var(--gh-bg);border:1px solid var(--divider);border-radius:8px;padding:6px 9px;font-size:calc(var(--fs)*0.62);line-height:1.7;margin:6px 0 4px}
@@ -902,24 +903,22 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       if (!seen.size) return "";
       const matched = [...seen.values()].filter((r) => r.matched).length;
       const warn = Object.values(eng.byRollup).some((slot) => (slot.faults || []).length);
-      return '<span class="hp engine' + (warn ? " warn" : "") + '">引擎 ' + matched + "/" + seen.size + " 命中" + (warn ? " · 故障" : "") + (eng.actuationEnabled === false ? " · 僅記錄" : "") + "</span>";
+      // v0.29.1: the pill IS the 命中紀錄 toggle button (user: no separate button —
+      // just add the ▸ affordance). Active state flips to ◀ 返回 + green tint.
+      const on = this._hitPage;
+      return '<button type="button" class="hp engine' + (warn ? " warn" : "") + (on ? " on" : "") + '" data-hitpage="1"' +
+        ' aria-pressed="' + (on ? "true" : "false") + '"' +
+        ' title="' + (on ? "返回主 view" : "開啟命中紀錄頁：目前命中（live）＋歷史 fired 記錄") + '">' +
+        "引擎 " + matched + "/" + seen.size + " 命中" + (warn ? " · 故障" : "") + (eng.actuationEnabled === false ? " · 僅記錄" : "") +
+        (on ? " ◀ 返回" : " ▸") + "</button>";
     })();
     return (
       '<div class="hdr"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="3" rx="1"/><path d="M6 6.5v8.5h12V6.5"/><path d="M6 9.5h12M6 12.5h12"/><path d="M12 15v3.4"/><circle cx="12" cy="19.6" r="1.1"/></svg>' +
       "<div><div class=\"title\">" + esc(title) + '</div><div class="sub">' + esc(sub) + "</div></div>" +
-      '<span class="pills">' + this._aswPills(vm) + engPill + this._hitPageBtn(vm) + '</span></div>'
+      '<span class="pills">' + this._aswPills(vm) + engPill + '</span></div>'
     );
   }
 
-  // v0.29.0: header toggle to the 命中紀錄 page — only when an engine exists
-  // (without engine sensors the page would be empty).
-  _hitPageBtn(vm) {
-    if (!vm.engine || !vm.engine.present) return "";
-    const on = this._hitPage;
-    return '<button type="button" class="hp hitpage' + (on ? " on" : "") + '" data-hitpage="1"' +
-      ' title="' + (on ? "返回主 view" : "開啟命中紀錄頁：目前命中（live）＋歷史 fired 記錄") + '">' +
-      (on ? "◀ 返回" : "命中紀錄 ▸") + "</button>";
-  }
 
   _verdict(vm, level) {
     const one = (lv) => {

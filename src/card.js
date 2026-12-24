@@ -303,7 +303,6 @@ const STYLES = `
   .side-tip .chip{font-size:10px;padding:2px 7px}
   .side-tip .tip-prov{margin-top:7px;padding-top:6px;border-top:1px solid var(--divider);font-size:10px;color:var(--sec)}
   .side-tip .tip-prov b{color:var(--text)}
-  .inf-badge{font-size:calc(var(--fs)*0.55);font-weight:800;padding:1.5px 7px;border-radius:999px;background:color-mix(in srgb,var(--primary) 14%,transparent);color:var(--primary)}
   .fact-badge{font-size:calc(var(--fs)*0.55);font-weight:800;padding:1.5px 7px;border-radius:999px;background:color-mix(in srgb,var(--amber) 15%,transparent);color:var(--amber)}
 
   .feed{display:flex;flex-direction:column;gap:2px;margin-bottom:9px}
@@ -346,7 +345,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._vm = null;
     this._editMode = EDIT_STATE.mode; // resume editor mode across preview re-creation
     this._locked = EDIT_STATE.locked; // freeze chip positions
-    this._feedOpen = false; // recent-action drawer open/closed — persisted across re-renders
     this._rulesOpen = false; // rules drawer open/closed
     this._engineFeedOpen = false; // engine-hit drawer open/closed — persisted across re-renders
     this._dragging = false; // a chip drag is in progress — suppresses hass re-renders
@@ -553,7 +551,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       // transient view state (drawers, selected side) from the shared EDIT_STATE.
       // Skip the DOM capture this once — the fresh DOM is empty/closed and would
       // clobber the resumed state.
-      this._feedOpen = EDIT_STATE.feedOpen;
       this._rulesOpen = EDIT_STATE.rulesOpen;
       this._engineFeedOpen = EDIT_STATE.engineFeedOpen;
       this._selRollup = EDIT_STATE.selRollup;
@@ -562,9 +559,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       // Preserve transient drawer open/closed state before innerHTML is rebuilt.
       // The <details> toggle event is async and can be lost between frequent hass
       // re-renders, so read the live DOM state here instead of relying on it.
-      const prevFeed = this._cardEl.querySelector('[data-drawer="feed"]');
       const prevRules = this._cardEl.querySelector('[data-drawer="rules"]');
-      if (prevFeed) this._feedOpen = prevFeed.open;
       if (prevRules) this._rulesOpen = prevRules.open;
       const prevEngine = this._cardEl.querySelector('[data-drawer="engine-feed"]');
       if (prevEngine) this._engineFeedOpen = prevEngine.open;
@@ -572,7 +567,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // Write editor-scoped view state back to EDIT_STATE so a re-created preview
     // card can resume it (above). Dashboard cards (inEditor false) never touch it.
     if (inEditor) {
-      EDIT_STATE.feedOpen = this._feedOpen;
       EDIT_STATE.rulesOpen = this._rulesOpen;
       EDIT_STATE.engineFeedOpen = this._engineFeedOpen;
       EDIT_STATE.selRollup = this._selRollup;
@@ -588,7 +582,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       '<div class="plan-scroll"><div class="plan-wide">' + this._plan(vm, level) + '</div><div class="plan-compact">' + this._planCompact(vm, level) + "</div></div>" +
       '<div class="side-tip" aria-hidden="true"></div>' +
       this._detail(vm, level) +
-      this._feed(vm, level) +
       this._engineFeed(vm) +
       (this._config.show_rules ? this._rules(level) : "") +
       this._renderAswConfirm();
@@ -666,8 +659,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     if (this._inCardEditor()) {
       this._cardEl.querySelectorAll("[data-drawer]").forEach((d) => {
         d.addEventListener("toggle", () => {
-          if (d.dataset.drawer === "feed") EDIT_STATE.feedOpen = d.open;
-          else if (d.dataset.drawer === "rules") EDIT_STATE.rulesOpen = d.open;
+          if (d.dataset.drawer === "rules") EDIT_STATE.rulesOpen = d.open;
           else if (d.dataset.drawer === "engine-feed") EDIT_STATE.engineFeedOpen = d.open;
         });
       });
@@ -787,9 +779,10 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return level === "both" ? one("up") + one("down") : one(level);
   }
 
-  _provBadge(p, extra) {
+  // v0.28.0: the "inferred" branch was dead code — prov is always "unknown"
+  // since the v0.24.0 decoupling; engine records never rewrite provenance.
+  _provBadge(extra) {
     const a = extra ? " " + extra : "";
-    if (p === "inferred") return '<tspan fill="var(--primary)"' + a + ">推定</tspan>";
     return '<tspan fill="var(--sec)"' + a + ">無法推定</tspan>";
   }
 
@@ -842,7 +835,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       const lan = shiftX != null ? "end" : "middle";
       return (
         '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
-        '<text class="strip-lbl" x="' + lxl + '" y="' + cy + '" text-anchor="' + lan + '">' + esc(c.name) + ' <tspan class="strip-pos">' + posTxt + '</tspan> ' + this._provBadge(c.prov, 'font-size="12" font-weight="700"') + "</text></g>"
+        '<text class="strip-lbl" x="' + lxl + '" y="' + cy + '" text-anchor="' + lan + '">' + esc(c.name) + ' <tspan class="strip-pos">' + posTxt + '</tspan> ' + this._provBadge('font-size="12" font-weight="700"') + "</text></g>"
       );
     }
     // Multi-segment: give each roll-up the SAME full label as the single-strip case
@@ -852,7 +845,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const mcy = labelSide === "above" ? y - 5 : y + ST + 12;
     return (
       '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
-      (showTxt ? '<text class="strip-lbl" x="' + (x + w / 2) + '" y="' + mcy + '" text-anchor="middle">' + esc(c.name) + ' <tspan class="strip-pos">' + posTxt + '</tspan> ' + this._provBadge(c.prov, 'font-size="12" font-weight="700"') + "</text>" : "") +
+      (showTxt ? '<text class="strip-lbl" x="' + (x + w / 2) + '" y="' + mcy + '" text-anchor="middle">' + esc(c.name) + ' <tspan class="strip-pos">' + posTxt + '</tspan> ' + this._provBadge('font-size="12" font-weight="700"') + "</text>" : "") +
       "</g>"
     );
   }
@@ -899,7 +892,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
         '<g data-side="' + r.side + '" data-rollup="' + r.key + '">' + track +
         '<text class="strip-lbl" x="' + lx + '" y="' + lblY + '" text-anchor="' + anchor + '">' + esc(c.name) + "</text>" +
         '<text class="strip-pos" x="' + lx + '" y="' + (y + h / 2 + 7 + dy) + '" text-anchor="' + anchor + '">' + posTxt + "</text>" +
-        '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19 + dy) + '" text-anchor="' + anchor + '"' + (compact ? ' style="font-size:10px"' : '') + '>' + this._provBadge(c.prov) + "</text></g>"
+        '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19 + dy) + '" text-anchor="' + anchor + '"' + (compact ? ' style="font-size:10px"' : '') + '>' + this._provBadge() + "</text></g>"
       );
     }
     // Multi-segment: full name/pos/prov stack per segment (same as the single case),
@@ -911,7 +904,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       (showTxt
         ? '<text class="strip-lbl" x="' + lx + '" y="' + mly + '" text-anchor="' + anchor + '">' + esc(c.name) + "</text>" +
           '<text class="strip-pos" x="' + lx + '" y="' + (y + h / 2 + 7) + '" text-anchor="' + anchor + '">' + posTxt + "</text>" +
-          '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19) + '" text-anchor="' + anchor + '"' + (compact ? ' style="font-size:10px"' : "") + ">" + this._provBadge(c.prov) + "</text>"
+          '<text class="strip-meta" x="' + lx + '" y="' + (y + h / 2 + 19) + '" text-anchor="' + anchor + '"' + (compact ? ' style="font-size:10px"' : "") + ">" + this._provBadge() + "</text>"
         : "") +
       "</g>"
     );
@@ -1257,7 +1250,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const c = (vm.rollups || []).find((x) => x.key === this._selRollup);
     if (!c) return "";
     const gs = sideReasons(c.level, c.side, vm);
-    const provChip = c.prov === "inferred" ? '<span class="inf-badge">推定</span>' : "";
     const stateChip = c.state === "open" ? '<span class="chip ok">已開啟</span>' : c.state === "closed" ? '<span class="chip">已關閉</span>' : '<span class="chip">' + esc(c.state) + "</span>";
     const tag = level === "both" ? '<span class="chip">' + (c.level === "up" ? "上捲揚" : "下捲揚") + "</span>" : "";
     const eng = vm.engine && vm.engine.byRollup ? vm.engine.byRollup[c.key] : null;
@@ -1291,10 +1283,10 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const inner =
       '<div class="d-head"><span class="d-name">' + esc(c.name) + "捲揚</span>" + tag + stateChip +
       '<span class="chip">' + (c.pos === null ? "—" : c.pos + "%") + " · 估算</span>" +
-      (c.changed ? '<span class="chip">狀態變更 ' + esc(c.changed) + "</span>" : "") + provChip + "</div>" +
+      (c.changed ? '<span class="chip">狀態變更 ' + esc(c.changed) + "</span>" : "") + "</div>" +
       '<div class="d-body">此側開啟閘門：</div><div class="chips">' +
       gs.map((g) => '<span class="chip ' + g.cls + '">' + (g.cls === "ok" ? "✓" : g.cls === "no" ? "✗" : "⚠") + " " + esc(g.k) + " " + esc(g.txt) + "</span>").join("") + "</div>" +
-      '<div class="d-body">最後動作：<b>' + (c.prov === "inferred" ? "推定" : "無法推定") + "</b> — " + esc(c.provNote) + "</div>" + engBlock;
+      '<div class="d-body">最後動作：<b>無法推定</b> — ' + esc(c.provNote) + "</div>" + engBlock;
     return '<div class="detail show">' + inner + "</div>";
   }
 
@@ -1343,7 +1335,6 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       '<span class="chip ' + rr.cls + '">' + (rr.cls === "ok" ? "✓ " : rr.cls === "no" ? "✗ " : "⚠ ") + esc(rr.k) + " " + esc(rr.txt) + "</span>"
     ).join("");
     const tag = this._config.level === "both" ? '<span class="tip-lv">' + (c.level === "up" ? "上" : "下") + "</span>" : "";
-    const provTxt = c.prov === "inferred" ? "推定" : "無法推定";
     const eng = vm.engine && vm.engine.byRollup ? vm.engine.byRollup[rollupKey] : null;
     let engHtml = "";
     if (eng && eng.rules.length) {
@@ -1358,25 +1349,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       '<span class="tip-pos">' + (c.pos === null ? "—" : c.pos + "%") + "</span>" +
       '<span class="tip-st">' + (c.state === "open" ? "已開啟" : c.state === "closed" ? "已關閉" : esc(c.state)) + "</span></div>" +
       '<div class="tip-chips">' + chips + "</div></div>" + engHtml +
-      '<div class="tip-prov">溯源 <b>' + provTxt + "</b></div>";
-  }
-
-  _feed(vm, level) {
-    const items = level === "both"
-      ? [...(vm.feed.up || []), ...(vm.feed.down || [])].sort((a, b) => (a.t < b.t ? 1 : -1))
-      : vm.feed[level] || [];
-    const rows = items.map(
-      (f) =>
-        '<div class="feed-row"><span class="f-t">' + esc(f.t) + '</span><span><span class="f-a">' + esc(f.a) + "</span>" +
-        (f.inf ? ' <span class="inf-badge">推定</span>' : "") + '<span class="f-n">' + esc(f.n) + "</span></span></div>"
-    );
-    const body = rows.length
-      ? rows.join("")
-      : '<div class="feed-row"><span class="f-t">—</span><span><span class="f-a">無最近觸發記錄</span><span class="f-n">feed 為 best-effort（僅最近觸發時間）· 待迭代</span></span></div>';
-    const sub = "觸發時間＝事實；關聯＝推定";
-    return (
-      '<details class="drawer" data-drawer="feed"' + (this._feedOpen ? " open" : "") + '><summary><span>最近動作</span><span class="d-sub">' + sub + '</span><span class="chev" aria-hidden="true"></span></summary><div class="feed">' + body + "</div></details>"
-    );
+      '<div class="tip-prov">溯源 <b>無法推定</b></div>';
   }
 
   _engineFeed(vm) {

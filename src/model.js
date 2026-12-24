@@ -11,10 +11,11 @@
 // Verdict source (v0.24.0): this file's own computation is the sole
 // authority for verdicts and per-side reasons. The card no longer reads
 // any backend-integration sensors (that layer was removed in v0.24.0);
-// drive-side causality comes from the rule engine via `attachEngine`
-// file). Provenance stays honest: "unknown" (無法推定) unless an engine
-// hit record targets the roll-up's cover; the recent-action feed is
-// inferred from automation `last_triggered` (flagged 推定).
+// drive-side causality comes from the rule engine via `attachEngine`.
+// Provenance stays honest: "unknown" (無法推定) — engine hit records
+// prove a rule fired, never who moved a cover. (v0.28.0: the card no
+// longer reads any automation.* entity; the inferred recent-action feed
+// was removed.)
 
 export const SIDES = Object.freeze(["北", "東", "南", "西"]);
 
@@ -25,7 +26,7 @@ export const SIDES = Object.freeze(["北", "東", "南", "西"]);
 // resume the same state. The editor resets this when the dialog closes (its
 // disconnectedCallback). Deliberately NOT part of the saved card config — it is
 // transient session state, and dashboard cards never read or write it.
-export const EDIT_STATE = { mode: false, locked: false, feedOpen: false, engineFeedOpen: false, rulesOpen: false, selRollup: null };
+export const EDIT_STATE = { mode: false, locked: false, engineFeedOpen: false, rulesOpen: false, selRollup: null };
 
 // Opening guard per side (which wind directions put a side "into the wind").
 export const TRIOS = Object.freeze({
@@ -159,11 +160,6 @@ export const DEFAULT_CONFIG = Object.freeze({
     s2_low_temp: "input_number.down_lift_s2_low_temp_th",
   }),
 
-  // Automation prefixes per level, for the (best-effort) recent-action feed.
-  feed_prefixes: Object.freeze({
-    up: Object.freeze(["automation.up_lift_"]),
-    down: Object.freeze(["automation.down_lift_", "automation.xia_juan_yang_"]),
-  }),
   // v0.27.0: rule-engine group auto-control switches, rendered as clickable
   // header pills (one per configured group). Entries: {entity, label?}. The
   // old automation on/total count pill was removed together with this feature.
@@ -294,7 +290,6 @@ export function normalizeConfig(raw) {
     zones,
     rollups: resolveRollups(c),
     th,
-    feed_prefixes: DEFAULT_CONFIG.feed_prefixes,
     auto_switches: resolveAutoSwitchConfigs(c),
     feed_max: Math.max(1, Math.min(8, num(c.feed_max, DEFAULT_CONFIG.feed_max))),
     show_rules: bool(c.show_rules, true),
@@ -404,18 +399,6 @@ export function fmtLocalStamp(iso) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-// Classify a roll-up automation from its friendly_name / entity_id into a
-// short condition label used by the best-effort feed.
-export function classifyAutomation(entityId, friendly) {
-  const text = `${entityId} ${friendly || ""}`;
-  if (/下雨|雨時|rain|xia_yu/.test(text)) return "下雨關閉";
-  if (/低溫|low_temp|di_wen/.test(text)) return "低溫關閉";
-  if (/風太大|強風|wind|feng_tai_da/.test(text)) return "強風關閉";
-  if (/環控|huan_kong|condition_4|tiao_jian_4/.test(text) || /條件4|condition_4/.test(text)) return "環控開關";
-  if (/條件0|condition_0|啟用/.test(text)) return "啟用守衛";
-  return "自動化";
-}
-
 // ---- the resolver: hass.states + config → view model ----
 export function resolveRollup(hass, rawConfig) {
   const cfg = normalizeConfig(rawConfig);
@@ -487,36 +470,6 @@ export function resolveRollup(hass, rawConfig) {
     if (!cell || r.order < cell.order) covers[r.level][r.side] = r;
   }
 
-  // Best-effort recent-action feed. (v0.27.0: the old automation on/total
-  // count and its header pill were removed — the header now shows the
-  // configured rule-engine auto-control switch pills instead.)
-  const feed = { up: [], down: [] };
-  const allStates = states;
-  for (const level of ["up", "down"]) {
-    const prefixes = cfg.feed_prefixes[level] || [];
-    const matched = [];
-    for (const eid of Object.keys(allStates)) {
-      if (!eid.startsWith("automation.")) continue;
-      if (!prefixes.some((p) => eid.startsWith(p))) continue;
-      const s = allStates[eid];
-      const friendly = s.attributes && typeof s.attributes.friendly_name === "string" ? s.attributes.friendly_name : "";
-      const lt = s.attributes && typeof s.attributes.last_triggered === "string" ? s.attributes.last_triggered : null;
-      matched.push({ eid, friendly, state: s.state, lastTriggered: lt });
-    }
-    matched
-      .filter((m) => m.lastTriggered)
-      .sort((a, b) => (a.lastTriggered < b.lastTriggered ? 1 : -1))
-      .slice(0, cfg.feed_max)
-      .forEach((m) => {
-        feed[level].push({
-          t: fmtLocalTime(m.lastTriggered),
-          a: m.friendly || m.eid,
-          n: classifyAutomation(m.eid, m.friendly) + " · 最近觸發 · 因果關聯為推定",
-          inf: true,
-        });
-      });
-  }
-
   // Snapshot label = latest last_changed among the env sensors we read.
   const stampSources = [cfg.wind_speed, cfg.rain_state, cfg.out_temp, ...cfg.zones.map((z) => z.temp)];
   let snapshot = "";
@@ -527,7 +480,7 @@ export function resolveRollup(hass, rawConfig) {
   }
   if (snapshotMax) snapshot = fmtLocalStamp(snapshotMax);
 
-  const vm = { cfg, level: cfg.level, north_dir: cfg.north_dir, wind: { ms: windMs, dirText: windDirText, dir: windDir }, rain: { text: rainText, raining, boolOn: rainBool === "on", mismatch: rainMismatch }, out: { t: outT, h: outH }, zones, th, covers, rollups, autoSwitches: resolveAutoSwitches(cfg, states), feed, snapshot };
+  const vm = { cfg, level: cfg.level, north_dir: cfg.north_dir, wind: { ms: windMs, dirText: windDirText, dir: windDir }, rain: { text: rainText, raining, boolOn: rainBool === "on", mismatch: rainMismatch }, out: { t: outT, h: outH }, zones, th, covers, rollups, autoSwitches: resolveAutoSwitches(cfg, states), snapshot };
   // Attach the engine layer (read-only): when rule-engine sensors are
   // present they fill vm.engine (drive-side causality only — verdicts and
   // provenance stay on the self-computed pass above).

@@ -8,7 +8,6 @@ import {
   windwardSides,
   sideGates,
   computeVerdict,
-  classifyAutomation,
   fmtLocalTime,
   fmtLocalStamp,
   SIDES,
@@ -63,11 +62,6 @@ function fakeStates() {
     "cover.dong_xia_juan_yang": cover("open", 50),
     "cover.nan_xia_juan_yang": cover("open", 100),
     "cover.xi_xia_juan_yang": cover("open", 50),
-    "automation.up_lift_condition_3": { state: "on", attributes: { friendly_name: "上捲揚-條件3-風太大關閉上捲揚", last_triggered: "2026-12-18T13:43:41+00:00" }, last_changed: "2026-12-18T13:43:41+00:00" },
-    "automation.up_lift_condition_2": { state: "on", attributes: { friendly_name: "上捲揚-條件2-低溫時關閉上捲揚", last_triggered: "2026-12-18T12:13:34+00:00" }, last_changed: "2026-12-18T12:13:34+00:00" },
-    "automation.up_lift_condition_1": { state: "on", attributes: { friendly_name: "上捲揚-條件1-下雨時關閉全部上捲揚", last_triggered: "2026-12-10T19:55:16+00:00" }, last_changed: "2026-12-10T19:55:16+00:00" },
-    "automation.up_lift_condition_4_1": { state: "on", attributes: { friendly_name: "上捲揚-條件4.1-依環控值控制北1_西側上捲揚", last_triggered: "2026-12-18T03:46:36+00:00" }, last_changed: "2026-12-18T03:46:36+00:00" },
-    "automation.down_lift_condition_4_2_2": { state: "on", attributes: { friendly_name: "下捲揚-條件4.2.2-依環控值開關東側下捲揚第2段", last_triggered: "2026-12-18T09:39:33+00:00" }, last_changed: "2026-12-18T09:39:33+00:00" },
   };
 }
 const hass = { states: fakeStates() };
@@ -152,17 +146,11 @@ test("resolveRollup reads covers for both levels with position + provenance", ()
   assert.equal(vm.covers.up["北"].posKnown, true);
 });
 
-test("resolveRollup builds a best-effort feed (auto count pill removed in v0.27.0)", () => {
+test("resolveRollup drops the automation feed entirely (v0.28.0)", () => {
   const vm = resolveRollup(hass, {});
-  assert.equal(vm.auto, undefined); // old automation on/total count removed
+  assert.equal(vm.auto, undefined); // old automation on/total count removed (v0.27.0)
+  assert.equal(vm.feed, undefined); // automation last_triggered feed removed (v0.28.0)
   assert.deepEqual(vm.autoSwitches, []); // nothing configured → no pills
-  assert.ok(Array.isArray(vm.feed.up));
-  assert.ok(vm.feed.up.length >= 1);
-  // feed rows: local time + friendly name + inferred note
-  const row = vm.feed.up[0];
-  assert.match(row.t, /^\d{2}:\d{2}$/);
-  assert.ok(row.a.includes("上捲揚"));
-  assert.equal(row.inf, true);
 });
 
 test("normalizeConfig parses auto_switches: valid entities, trimmed labels, dedupe, junk dropped", () => {
@@ -270,13 +258,6 @@ test("sideGates: up shows temp gate; down shows guard + s1 + s2", () => {
   assert.equal(downGates[0].ok, true); // 東風 in trio but exempt (5.1<7)
   assert.equal(downGates[0].warn, true);
   assert.equal(downGates[1].ok, false); // 18.6 < 25
-});
-
-test("classifyAutomation maps friendly names to condition labels", () => {
-  assert.equal(classifyAutomation("automation.up_lift_condition_1", "上捲揚-條件1-下雨時關閉全部上捲揚"), "下雨關閉");
-  assert.equal(classifyAutomation("automation.up_lift_condition_2", "上捲揚-條件2-低溫時關閉上捲揚"), "低溫關閉");
-  assert.equal(classifyAutomation("automation.up_lift_condition_3", "上捲揚-條件3-風太大關閉上捲揚"), "強風關閉");
-  assert.equal(classifyAutomation("automation.up_lift_condition_4_1", "上捲揚-條件4.1-依環控值控制北1_西側上捲揚"), "環控開關");
 });
 
 test("fmtLocalTime / fmtLocalStamp format ISO timestamps", () => {

@@ -203,7 +203,6 @@ const STYLES = `
   .hdr .sub{font-size:calc(var(--fs)*0.6);color:var(--sec);margin-top:2px}
   .hdr .pills{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
   .hp{font-size:calc(var(--fs)*0.6);font-weight:700;padding:3px 9px;border-radius:999px;white-space:nowrap}
-  .hp.idle{background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--sec)}
   /* v0.27.0 auto-control switch pills — clickable, one per configured group */
   button.hp.asw{border:0;font-family:inherit;cursor:pointer;transition:filter .12s,transform .08s}
   button.hp.asw:hover{filter:brightness(1.08)}
@@ -763,7 +762,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     return (
       '<div class="hdr"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="3" rx="1"/><path d="M6 6.5v8.5h12V6.5"/><path d="M6 9.5h12M6 12.5h12"/><path d="M12 15v3.4"/><circle cx="12" cy="19.6" r="1.1"/></svg>' +
       "<div><div class=\"title\">" + esc(title) + '</div><div class="sub">' + esc(sub) + "</div></div>" +
-      '<span class="pills">' + this._aswPills(vm) + engPill + '<span class="hp idle">研判唯讀</span></span></div>'
+      '<span class="pills">' + this._aswPills(vm) + engPill + '</span></div>'
     );
   }
 

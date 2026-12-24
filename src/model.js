@@ -721,10 +721,11 @@ function isNoReading(v) {
 }
 
 export function engineConditionChips(snaps, curLabel) {
-  // v0.30.1: history (fire-time) snapshots pass "當時" — engine records
-  // store the sensor values AT FIRE TIME; labeling them "現在" made past
-  // records look like live readings (user caught it on the 13:51 record).
-  const label = curLabel || "現在";
+  // v0.31.1: live engine chips default to 最近評估 — the value is the sensor
+  // reading at the engine's LAST evaluation (near-real-time, not literally
+  // "now"). History (fire-time) snapshots pass 當時 (v0.30.1: engine records
+  // store values AT FIRE TIME; a flat now-label made past records look live).
+  const label = curLabel || "最近評估";
   const out = [];
   for (const s of snaps || []) {
     if (!s || typeof s !== "object") continue;

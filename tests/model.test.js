@@ -457,7 +457,7 @@ test("engineConditionChips: compare/state/band/no-reading/unresolved mapping", (
   assert.equal(chips[0].k, "sensor.wind");
 });
 
-test("engineFeedItem: history chips labeled 當時; live default keeps 現在 (v0.30.1)", () => {
+test("engineFeedItem: history chips labeled 當時; live default is 最近評估 (v0.31.1)", () => {
   const conds = [
     { kind: "compare", sensor: "sensor.wind", op: "gt", resolved: 5, current: "5.1", matched: true },
     { kind: "state", sensor: "sensor.wind_dir", op: "eq", value: "北", current: "北", matched: true },
@@ -470,7 +470,8 @@ test("engineFeedItem: history chips labeled 當時; live default keeps 現在 (v
     assert.ok(!c.txt.includes("現在"), "history chip must not say 現在: " + c.txt);
   }
   const live = engineConditionChips(conds);
-  for (const c of live) assert.ok(c.txt.includes("現在"), "live chip lost 現在: " + c.txt);
+  for (const c of live) assert.ok(c.txt.includes("最近評估"), "live chip not 最近評估: " + c.txt);
+  for (const c of live) assert.ok(!c.txt.includes("現在"), "live chip must not say 現在: " + c.txt);
 });
 
 test("manualMode: true only when switches configured and none on (v0.30.2)", () => {

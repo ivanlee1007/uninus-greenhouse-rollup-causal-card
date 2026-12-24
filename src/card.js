@@ -684,9 +684,9 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const bad = (snaps || []).find((c) => c && !c.matched);
     if (!bad) return "";
     const k = String(bad.sensor || "").replace(/^(sensor|input_number|number|binary_sensor)\./, "") || "條件";
-    if (bad.kind === "state") return k + " 現在 " + (bad.current == null ? "—" : bad.current) + "（需「" + (bad.value == null ? "—" : bad.value) + "」）";
-    if (bad.kind === "band") return k + " 現在 " + (bad.current == null ? "—" : bad.current) + "（區間 " + (bad.low == null ? "—" : bad.low) + "–" + (bad.high == null ? "—" : bad.high) + "）";
-    return k + " 現在 " + (bad.current == null ? "—" : bad.current) + "（門檻 " + (OP_SYMBOL[bad.op] || bad.op || "?") + " " + (bad.resolved == null ? "—" : bad.resolved) + "）";
+    if (bad.kind === "state") return k + " 最近評估 " + (bad.current == null ? "—" : bad.current) + "（需「" + (bad.value == null ? "—" : bad.value) + "」）";
+    if (bad.kind === "band") return k + " 最近評估 " + (bad.current == null ? "—" : bad.current) + "（區間 " + (bad.low == null ? "—" : bad.low) + "–" + (bad.high == null ? "—" : bad.high) + "）";
+    return k + " 最近評估 " + (bad.current == null ? "—" : bad.current) + "（門檻 " + (OP_SYMBOL[bad.op] || bad.op || "?") + " " + (bad.resolved == null ? "—" : bad.resolved) + "）";
   }
 
   _render() {

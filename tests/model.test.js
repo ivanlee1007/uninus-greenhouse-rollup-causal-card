@@ -26,6 +26,7 @@ import {
   engineActionText,
   FONT_LEVELS,
   manualMode,
+  engineVerdictSynthesis,
 } from "../src/model.js";
 
 // A fake hass.states mirroring the researched 靜安溫室 snapshot (2026-12-18 21:45).
@@ -479,6 +480,58 @@ test("manualMode: true only when switches configured and none on (v0.30.2)", () 
   assert.equal(manualMode({ autoSwitches: [] }), false);
   assert.equal(manualMode({}), false);
   assert.equal(manualMode(null), false);
+});
+
+test("engineVerdictSynthesis: aggregates matched group actions + 僅記錄 (v0.31.0)", () => {
+  const vm = {
+    engine: {
+      present: true, actuationEnabled: false,
+      byRollup: {
+        r1: { rules: [{ matched: true, enabled: true, actions: [{ kind: "cover_open", target: "", group: "gA" }] }] },
+        r2: { rules: [{ matched: true, enabled: true, actions: [{ kind: "cover_open", target: "", group: "gA" }] }] },
+        r3: { rules: [{ matched: false, enabled: true, actions: [{ kind: "cover_open", target: "", group: "gA" }] }] },
+      },
+    },
+    rollups: [
+      { key: "r1", id: "cover.x1", label: "X1上", level: "up" },
+      { key: "r2", id: "cover.x2", label: "X2上", level: "up" },
+      { key: "r3", id: "cover.x3", label: "X3上", level: "up" },
+    ],
+  };
+  const egMap = { gA: { name: "1區上捲揚", members: ["cover.x1", "cover.x2", "cover.x3"] } };
+  const syn = engineVerdictSynthesis(vm, egMap, "up");
+  assert.equal(syn.present, true);
+  assert.equal(syn.matched, 2);            // r3 unmatched is excluded
+  assert.equal(syn.conflict, false);
+  assert.ok(syn.text.includes("開啟"), syn.text);
+  assert.ok(syn.text.includes("1區"), "group name stripped of 上捲揚: " + syn.text);
+  assert.ok(!syn.text.includes("上捲揚"), "level suffix must be stripped: " + syn.text);
+  assert.ok(syn.text.includes("僅記錄"), "actuationEnabled=false → 僅記錄: " + syn.text);
+});
+
+test("engineVerdictSynthesis: conflict, no-match, engine-absent (v0.31.0)", () => {
+  const egMap = {};
+  const rollup = { key: "r1", id: "cover.x1", label: "X1上", level: "up" };
+  const conf = engineVerdictSynthesis(
+    { engine: { present: true, actuationEnabled: true, byRollup: { r1: { rules: [{ matched: true, enabled: true, actions: [{ kind: "cover_open", target: "cover.x1" }, { kind: "cover_close", target: "cover.x1" }] }] } } },
+      rollups: [rollup] },
+    egMap, "up");
+  assert.equal(conf.conflict, true);
+  assert.ok(conf.text.includes("指令衝突"), conf.text);
+  assert.ok(!conf.text.includes("僅記錄"), "actuation on → no 僅記錄: " + conf.text);
+  const none = engineVerdictSynthesis(
+    { engine: { present: true, actuationEnabled: true, byRollup: { r1: { rules: [{ matched: false, enabled: true, actions: [] }] } } }, rollups: [rollup] },
+    egMap, "up");
+  assert.equal(none.matched, 0);
+  assert.ok(none.text.includes("無規則命中"), none.text);
+  const absent = engineVerdictSynthesis({ engine: { present: false } }, egMap, "up");
+  assert.equal(absent.present, false);
+  // level scoping: an up rule must not leak into the down banner
+  const scoped = engineVerdictSynthesis(
+    { engine: { present: true, actuationEnabled: true, byRollup: { r1: { rules: [{ matched: true, enabled: true, actions: [{ kind: "cover_open", target: "cover.x1" }] }] } } },
+      rollups: [{ key: "r1", id: "cover.x1", label: "X1上", level: "up" }] },
+    egMap, "down");
+  assert.equal(scoped.matched, 0);
 });
 
 test("fmtEpochTime: epoch float -> HH:MM in local time", () => {

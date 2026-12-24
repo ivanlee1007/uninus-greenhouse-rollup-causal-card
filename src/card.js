@@ -23,6 +23,7 @@ import {
   OP_SYMBOL,
   FONT_LEVELS,
   manualMode,
+  engineVerdictSynthesis,
 } from "./model.js";
 
 const esc = (s) =>
@@ -280,6 +281,15 @@ const STYLES = `
   .vpill.p-pass b{color:var(--green)}
   /* v0.30.2: manual-mode annotation (verdict advisory — nothing drives) */
   .vpill.p-manual{background:color-mix(in srgb,var(--text) 8%,var(--card-bg));border-color:color-mix(in srgb,var(--text) 22%,var(--card-bg));color:var(--sec);border-style:dashed}
+  /* v0.31.0 方案乙: two-line verdict banner — engine synthesis (main) + environmental (sub) */
+  .verdict2{border:1px solid color-mix(in srgb,var(--text) 14%,transparent);border-radius:11px;padding:8px 12px;margin-bottom:10px;background:color-mix(in srgb,var(--text) 3%,transparent)}
+  .verdict2 .v-main{font-size:calc(var(--fs)*0.8*var(--vf-k,1));font-weight:800;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .verdict2 .v-main.conflict{color:var(--amber)}
+  .verdict2 .v-main.none{color:var(--sec)}
+  .verdict2 .v-sub{font-size:calc(var(--fs)*0.62*var(--vf-k,1));margin-top:7px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;color:var(--sec)}
+  .verdict2 .v-env{font-weight:800;color:var(--red)}
+  .verdict2 .v-env.ok{color:var(--green)}
+  .verdict2 .v-env.partial{color:var(--amber)}
   .vpill.p-rain{background:color-mix(in srgb,#3d94ad 13%,var(--card-bg));border-color:color-mix(in srgb,#3d94ad 36%,var(--card-bg))}
   .vpill.p-rain b{color:color-mix(in srgb,#3d94ad 85%,var(--text))}
   .vpill.p-na{background:color-mix(in srgb,var(--text) 7%,var(--card-bg));border-color:color-mix(in srgb,var(--text) 18%,var(--card-bg));color:var(--sec)}
@@ -950,12 +960,22 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       // carry a hover title (e.g. the windward pill's strong-wind target note).
       const pass = v.st === "ok";
       const pills = (v.pills || []).map((x) => '<span class="vpill ' + (pass ? "p-pass" : "p-" + esc(x.type || "wind")) + '"' + (x.title ? ' title="' + esc(x.title) + '"' : "") + ">" + (x.k ? "<b>" + esc(x.k) + "</b> " : "") + esc(x.t) + "</span>").join("");
-      // v0.30.2: manual-mode annotation — when automation is configured but no
-      // auto switch is on, the verdict is advisory only (nothing drives).
-      const note = manualMode(vm)
-        ? '<span class="vpill p-manual" title="手動模式（automation 未開啟）：裁決僅供判斷，不會自動驅動設備">只判斷</span>'
-        : "";
-      return '<div class="verdict ' + cls + '"><div class="v-head">' + ico + " " + tag + esc(v.head) + "</div>" + pills + note + "</div>";
+      // v0.31.0 (方案乙): two-line banner — the engine's CURRENT matched rules
+      // synthesize the main line (引擎判斷：…); the environmental verdict drops
+      // to a 輔助研判 sub-line. No engine → the classic single-line banner.
+      const syn = engineVerdictSynthesis(vm, this._egMap, lv);
+      if (!syn.present) {
+        // v0.30.2: manual-mode annotation — advisory only when nothing drives.
+        const note = manualMode(vm)
+          ? '<span class="vpill p-manual" title="手動模式（automation 未開啟）：裁決僅供判斷，不會自動驅動設備">只判斷</span>'
+          : "";
+        return '<div class="verdict ' + cls + '"><div class="v-head">' + ico + " " + tag + esc(v.head) + "</div>" + pills + note + "</div>";
+      }
+      const mainCls = syn.conflict ? "conflict" : syn.matched ? "hit" : "none";
+      return '<div class="verdict2">' +
+        '<div class="v-main ' + mainCls + '">' + tag + "引擎判斷：" + esc(syn.text) + "</div>" +
+        '<div class="v-sub">輔助研判：<span class="v-env ' + cls + '">' + ico + " " + esc(v.head) + "</span> " + pills + "</div>" +
+        "</div>";
     };
     return level === "both" ? one("up") + one("down") : one(level);
   }

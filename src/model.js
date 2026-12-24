@@ -935,6 +935,66 @@ function engineGroups(engine, mine, egMap) {
   return groups;
 }
 
+// v0.31.0 (方案乙): synthesize the engine's CURRENT matched rules into the
+// one-line conclusion shown on the verdict banner's main line (引擎判斷：…).
+// Scope: rules that are matched && not-disabled AND drive one of this card's
+// covers at the banner's level — byRollup is already relevance-filtered per
+// roll-up, so this just aggregates their actions. A group action displays the
+// group's name with its level suffix stripped (the banner is level-scoped, so
+// 「1區上捲揚」→「1區」); a direct cover action displays the roll-up label.
+// Conflict = the same cover is both opened and closed by matched rules.
+export function engineVerdictSynthesis(vm, egMap, level) {
+  const eng = vm && vm.engine;
+  if (!eng || !eng.present) return { present: false, text: "", conflict: false, recordOnly: false, matched: 0 };
+  const labelByCover = new Map();
+  for (const r of vm.rollups || []) if (r.id) labelByCover.set(r.id, r.label || r.id);
+  const lv = level || "";
+  const VERB = { cover_open: "開啟", cover_close: "關閉", cover_stop: "停止", cover_set_position: "設定位置" };
+  const ORDER = ["cover_open", "cover_close", "cover_stop", "cover_set_position"];
+  const membersOf = {};
+  const dispOf = {};
+  for (const k of ORDER) { membersOf[k] = new Set(); dispOf[k] = new Map(); }
+  let matched = 0;
+  for (const r of vm.rollups || []) {
+    if (lv && r.level && r.level !== lv) continue;
+    const slot = eng.byRollup[r.key];
+    if (!slot) continue;
+    for (const rule of slot.rules || []) {
+      if (!rule.matched || rule.enabled === false) continue;
+      matched++;
+      for (const a of rule.actions || []) {
+        if (!COVER_KINDS.includes(a.kind) || !VERB[a.kind]) continue;
+        const mem = membersOf[a.kind];
+        const disp = dispOf[a.kind];
+        if (a.target) {
+          mem.add(a.target);
+          disp.set(a.target, labelByCover.get(a.target) || a.target);
+        } else if (a.group) {
+          for (const m of egMembers(egMap, a.group)) mem.add(m);
+          const g = egMap && egMap[a.group];
+          const gn = g && g.name ? g.name.replace(/上捲揚$/, "").replace(/下捲揚$/, "") : "";
+          disp.set("g:" + a.group, gn || "實體群組");
+        }
+      }
+    }
+  }
+  const conflict = [...membersOf.cover_open].some((c) => membersOf.cover_close.has(c));
+  const recordOnly = eng.actuationEnabled === false || manualMode(vm);
+  const joinDisp = (k) => [...dispOf[k].values()].join("、");
+  let text;
+  if (!matched) {
+    text = "目前無規則命中";
+  } else if (conflict) {
+    text = "指令衝突：" + (joinDisp("cover_open") || "—") + " vs " + (joinDisp("cover_close") || "—");
+  } else {
+    const parts = [];
+    for (const k of ORDER) if (dispOf[k].size) parts.push(VERB[k] + " " + joinDisp(k));
+    text = parts.length ? parts.join(" · ") : "命中規則無捲揚動作";
+  }
+  if (recordOnly && matched) text += " · 僅記錄";
+  return { present: true, text, conflict, recordOnly, matched };
+}
+
 export function attachEngine(vm, states, egMap) {
   const engine = detectEngine(states || {});
   const byRollup = {};

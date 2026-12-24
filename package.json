@@ -1,6 +1,6 @@
 {
   "name": "uninus-greenhouse-rollup-causal-card",
-  "version": "0.30.0",
+  "version": "0.30.1",
   "description": "Home Assistant Lovelace card — UNiNUS greenhouse roll-up cover causal transparency (V4 unified): top-down plan view, wind dir/speed arrow, rain status, zone temp/humidity capsules, gate verdicts. Judgment read-only; clickable rule-engine auto-control switch pills are the only write path.",
   "type": "module",
   "main": "uninus-greenhouse-rollup-causal-card.js",

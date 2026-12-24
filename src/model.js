@@ -713,7 +713,11 @@ function isNoReading(v) {
   return ENGINE_NO_READING.has(v);
 }
 
-export function engineConditionChips(snaps) {
+export function engineConditionChips(snaps, curLabel) {
+  // v0.30.1: history (fire-time) snapshots pass "當時" — engine records
+  // store the sensor values AT FIRE TIME; labeling them "現在" made past
+  // records look like live readings (user caught it on the 13:51 record).
+  const label = curLabel || "現在";
   const out = [];
   for (const s of snaps || []) {
     if (!s || typeof s !== "object") continue;
@@ -722,15 +726,15 @@ export function engineConditionChips(snaps) {
       const cls = isNoReading(cur) || s.resolved === null || s.resolved === undefined
         ? "wn"
         : s.matched ? "ok" : "no";
-      out.push({ k: s.sensor || "", cls, txt: `${OP_SYMBOL[s.op] || s.op || "?"} ${s.resolved ?? "—"} · 現在 ${cur ?? "—"}` });
+      out.push({ k: s.sensor || "", cls, txt: `${OP_SYMBOL[s.op] || s.op || "?"} ${s.resolved ?? "—"} · ${label} ${cur ?? "—"}` });
     } else if (s.kind === "band") {
       const cls = isNoReading(cur) || s.low === null || s.low === undefined || s.high === null || s.high === undefined
         ? "wn"
         : s.matched ? "ok" : "no";
-      out.push({ k: s.sensor || "", cls, txt: `${s.zone || "?"}（${s.low ?? "—"}–${s.high ?? "—"}，現在 ${cur ?? "—"}，判定 ${s.computed_zone || "?"}）` });
+      out.push({ k: s.sensor || "", cls, txt: `${s.zone || "?"}（${s.low ?? "—"}–${s.high ?? "—"}，${label} ${cur ?? "—"}，判定 ${s.computed_zone || "?"}）` });
     } else if (s.kind === "state") {
       const cls = isNoReading(cur) ? "wn" : s.matched ? "ok" : "no";
-      out.push({ k: s.sensor || "", cls, txt: `${s.op === "ne" ? "≠" : "="} ${s.value ?? "—"} · 現在 ${cur ?? "—"}` });
+      out.push({ k: s.sensor || "", cls, txt: `${s.op === "ne" ? "≠" : "="} ${s.value ?? "—"} · ${label} ${cur ?? "—"}` });
     }
   }
   return out;
@@ -825,7 +829,8 @@ export function engineFeedItem(rec, egMap) {
     // v0.29.0: raw payloads for the 命中紀錄 page (leaf chips + action rows).
     conds,
     acts,
-    chips: engineConditionChips(conds),
+    // v0.30.1: engine records store fire-time snapshots — label 當時, not 現在.
+    chips: engineConditionChips(conds, "當時"),
     group: rec.group || "",
     recOnly: acts.some((a) => a && a.status === "record-only"),
     cooldownSkipped: !!rec.cooldown_skipped,

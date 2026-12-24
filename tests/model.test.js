@@ -455,6 +455,22 @@ test("engineConditionChips: compare/state/band/no-reading/unresolved mapping", (
   assert.equal(chips[0].k, "sensor.wind");
 });
 
+test("engineFeedItem: history chips labeled 當時; live default keeps 現在 (v0.30.1)", () => {
+  const conds = [
+    { kind: "compare", sensor: "sensor.wind", op: "gt", resolved: 5, current: "5.1", matched: true },
+    { kind: "state", sensor: "sensor.wind_dir", op: "eq", value: "北", current: "北", matched: true },
+    { kind: "band", sensor: "sensor.t", zone: "in", low: 20, high: 30, current: "18", computed_zone: "below", matched: false },
+  ];
+  const item = engineFeedItem({ ts: 1798091519.4, rule: "風太大關閉上捲揚(北)", conditions: conds, actions: [] }, {});
+  assert.equal(item.chips.length, 3);
+  for (const c of item.chips) {
+    assert.ok(c.txt.includes("當時"), "history chip not 當時: " + c.txt);
+    assert.ok(!c.txt.includes("現在"), "history chip must not say 現在: " + c.txt);
+  }
+  const live = engineConditionChips(conds);
+  for (const c of live) assert.ok(c.txt.includes("現在"), "live chip lost 現在: " + c.txt);
+});
+
 test("fmtEpochTime: epoch float -> HH:MM in local time", () => {
   const ts = 1797929067.15;
   const d = new Date(ts * 1000);

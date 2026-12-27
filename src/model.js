@@ -319,8 +319,10 @@ export function normalizeConfig(raw) {
 
 export function getStubConfig() {
   const c = normalizeConfig({});
+  // No `type` key (family v0.3.2 lesson): hui-dialog-create-card seeds
+  // {type: 'custom:<tag>'} and spreads this stub over it — a stub-carried
+  // type would overwrite the correct prefixed type and disable Save.
   return {
-    type: c.type,
     title: c.title,
     theme: c.theme,
     level: c.level,

@@ -294,7 +294,9 @@ test("fmtLocalTime / fmtLocalStamp format ISO timestamps", () => {
 
 test("getStubConfig returns a usable default stub", () => {
   const stub = getStubConfig();
-  assert.equal(stub.type, "custom:uninus-greenhouse-rollup-causal-card");
+  // Write-side contract (family v0.3.2): the stub carries no type key —
+  // the card picker seeds {type: 'custom:<tag>'} itself.
+  assert.equal("type" in stub, false);
   assert.equal(stub.level, "up");
   assert.equal(stub.wind_speed, DEFAULT_CONFIG.wind_speed);
 });

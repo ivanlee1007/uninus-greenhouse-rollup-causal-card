@@ -850,7 +850,23 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // the tip re-show (the tip was not wiped).
     if (markup === this._lastMarkup) return;
     this._lastMarkup = markup;
+    // v0.31.4 scroll-neutral rebuild: measured on the farm instance (12
+    // rebuilds / 61s: 10 height-neutral, 1 verdict-banner re-wrap of +31px),
+    // a height-changing rebuild shifts everything below the card and NO engine
+    // compensates (scrollTop untouched, no scroll event) — on iOS WKWebView
+    // that reads as the page snapping back. When the card's top sits above the
+    // viewport top (scrolled past, or straddling the edge), shift scrollTop by
+    // the height delta so content below stays visually stable. A card fully
+    // inside the viewport is left alone: the user is looking at it, and sliding
+    // it would be worse than the honest reflow. Height-neutral rebuilds (the
+    // majority) never touch scroll.
+    const se = document.scrollingElement || document.documentElement;
+    const syBefore = se.scrollTop;
+    const hBefore = this._cardEl.offsetHeight;
+    const topBefore = this._cardEl.getBoundingClientRect().top;
     this._cardEl.innerHTML = markup;
+    const dh = this._cardEl.offsetHeight - hBefore;
+    if (dh !== 0 && topBefore < 0) se.scrollTop = syBefore + dh;
     this._wire();
     // A live dashboard pushes hass updates several times a second; each one re-renders
     // and wipes the transient tooltip, which read as constant flicker. Re-show the tip

@@ -408,6 +408,12 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     this._restored = false; // whether this editor instance has resumed EDIT_STATE view state
     this._confirmAutoOff = null; // pending 「關閉自動控制」 confirmation {entity,label} — survives re-renders
     this._autoPending = false; // an auto-control service call is in flight — pills locked
+    // v0.31.3: iOS scroll-stability guard state (see _wireGestureGuard).
+    this._touchActive = false; // a finger is down somewhere on the page
+    this._scrollSettleTimer = null; // pending "page went quiet" flush timer
+    this._pendingRender = false; // a background render was deferred by a gesture
+    this._gestureWired = false; // document gesture listeners attached
+    this._lastMarkup = null; // v0.31.3: markup of the last applied render (diff-skip)
     const root = this.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${STYLES}</style><div class="causal-card" part="card"></div>`;
     this._cardEl = root.querySelector(".causal-card");
@@ -430,7 +436,11 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     if (hass && (!prev || prev.connection !== hass.connection)) this._loadEgMap();
     // Do not rebuild innerHTML mid-drag: that would destroy the chip being
     // dragged (and its pointer listeners), making the drag snap back / "jump".
-    if (!this._dragging) this._render();
+    // v0.31.3: _requestRender also defers while a touch/scroll gesture is in
+    // flight — iOS WKWebView aborts the scroll and snaps the page back when
+    // nodes under the finger are torn down mid-gesture (Chrome tolerates it) —
+    // and _render skips the teardown when the markup did not change.
+    this._requestRender();
   }
 
   getCardSize() {
@@ -444,6 +454,86 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
   }
   connectedCallback() {
     this._render();
+    this._wireGestureGuard();
+  }
+
+  disconnectedCallback() {
+    this._unwireGestureGuard();
+  }
+
+  // ---- v0.31.3: iOS scroll-stability guard --------------------------------
+  // WKWebView (iOS Safari and the HA iOS app) cancels an in-progress touch
+  // scroll when the DOM subtree under the finger is removed and re-inserted
+  // mid-gesture; the page then jumps back to a fixed position. Chrome on
+  // Android tolerates the same mutation, which is why the bug was iOS-only.
+  // Document-level passive listeners (capture for scroll, which does not
+  // bubble) mark the gesture window; _requestRender() defers background
+  // rebuilds inside it, and the flush lands once the page has been quiet for
+  // 250ms — covering momentum scrolling that continues after touchend.
+  // User-initiated renders (click handlers, drag commits, setConfig) call
+  // _render() directly and stay immediate.
+  _wireGestureGuard() {
+    if (this._gestureWired) return;
+    this._gestureWired = true;
+    this._onGestureTouch = () => {
+      this._touchActive = true;
+      this._clearSettleTimer();
+    };
+    this._onGestureRelease = () => {
+      this._touchActive = false;
+      this._armSettleTimer();
+    };
+    this._onGestureScroll = () => this._armSettleTimer();
+    document.addEventListener("touchstart", this._onGestureTouch, { passive: true, capture: true });
+    document.addEventListener("touchmove", this._onGestureTouch, { passive: true, capture: true });
+    document.addEventListener("touchend", this._onGestureRelease, { passive: true, capture: true });
+    document.addEventListener("touchcancel", this._onGestureRelease, { passive: true, capture: true });
+    document.addEventListener("scroll", this._onGestureScroll, { passive: true, capture: true });
+  }
+
+  _unwireGestureGuard() {
+    if (!this._gestureWired) return;
+    this._gestureWired = false;
+    document.removeEventListener("touchstart", this._onGestureTouch, { capture: true });
+    document.removeEventListener("touchmove", this._onGestureTouch, { capture: true });
+    document.removeEventListener("touchend", this._onGestureRelease, { capture: true });
+    document.removeEventListener("touchcancel", this._onGestureRelease, { capture: true });
+    document.removeEventListener("scroll", this._onGestureScroll, { capture: true });
+    this._clearSettleTimer();
+    this._touchActive = false;
+  }
+
+  _armSettleTimer() {
+    this._clearSettleTimer();
+    this._scrollSettleTimer = setTimeout(() => {
+      this._scrollSettleTimer = null;
+      this._flushPendingRender();
+    }, 250);
+  }
+
+  _clearSettleTimer() {
+    if (this._scrollSettleTimer !== null) {
+      clearTimeout(this._scrollSettleTimer);
+      this._scrollSettleTimer = null;
+    }
+  }
+
+  // Background render entry point: defers while a drag or a touch/scroll
+  // gesture (including iOS momentum) is active; the deferred render applies
+  // the latest _hass once the page is quiet.
+  _requestRender() {
+    if (this._dragging || this._touchActive || this._scrollSettleTimer !== null) {
+      this._pendingRender = true;
+      return;
+    }
+    this._render();
+  }
+
+  _flushPendingRender() {
+    if (this._pendingRender && !this._touchActive && this._scrollSettleTimer === null && !this._dragging) {
+      this._pendingRender = false;
+      this._render();
+    }
   }
 
   // True when HA is currently dark: measure luminance of a theme background
@@ -641,7 +731,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     }
     this._egLoading = false;
     this._egMap = maps;
-    if (!this._dragging) this._render(); // reflect member names/counts once data lands
+    this._requestRender(); // reflect member names/counts once data lands (gesture-deferred)
   }
 
   _rollupLabel(entityId) {
@@ -691,6 +781,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
 
   _render() {
     if (!this._cardEl) return;
+    this._pendingRender = false; // any render (direct or flushed) satisfies a deferred request
     const inEditor = this._inCardEditor();
     if (inEditor && !this._restored) {
       // First render of this editor-preview instance: hui-dialog-edit-card rebuilds
@@ -719,7 +810,7 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     const vm = resolveRollup(this._hass, this._config, this._egMap);
     this._vm = vm;
     const level = this._config.level;
-    this._cardEl.className = "causal-card " + this._resolveThemeClass();
+    const themeClass = this._resolveThemeClass();
     // v0.29.0: the 命中紀錄 page replaces the whole body (the header stays);
     // it needs the engine layer, so fall back to the main view when absent.
     const onHitPage = this._hitPage && !!(vm.engine && vm.engine.present);
@@ -730,10 +821,17 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
       '<div class="side-tip" aria-hidden="true"></div>' +
       this._detail(vm, level) +
       (this._config.show_rules ? this._rules(level) : "");
-    this._cardEl.innerHTML =
+    const markup =
       this._header(vm, level) +
       (onHitPage ? this._hitPageBody(vm) : mainBody) +
       this._renderAswConfirm();
+    // v0.31.3 diff-skip: a live dashboard pushes hass several times a second
+    // and most pushes leave this card's output byte-identical. The className /
+    // style-var assignments below are idempotent and cheap, but the innerHTML
+    // assignment tears down and re-creates every node — wasted work at best,
+    // and on iOS an aborted scroll gesture at worst. Apply the cheap always-on
+    // bits first, then skip the teardown when the markup did not change.
+    this._cardEl.className = "causal-card " + themeClass;
     // User-customizable strip colors: open = fill, close = track. Empty/invalid →
     // fall back to the theme defaults defined as --strip-open/--strip-close above.
     const hexOk = /^#[0-9a-fA-F]{3,8}$/;
@@ -747,6 +845,12 @@ export class UninusGreenhouseRollupCausalCard extends HTMLElement {
     // 命中紀錄 page (--hf-k); every size inside those blocks multiplies by them.
     this._cardEl.style.setProperty("--vf-k", String(FONT_LEVELS[this._config.verdict_font] || 1));
     this._cardEl.style.setProperty("--hf-k", String(FONT_LEVELS[this._config.hit_font] || 1));
+    // v0.31.3 diff-skip gate: the DOM already shows exactly this markup — skip
+    // the teardown, the re-wire (the listeners live on the surviving nodes) and
+    // the tip re-show (the tip was not wiped).
+    if (markup === this._lastMarkup) return;
+    this._lastMarkup = markup;
+    this._cardEl.innerHTML = markup;
     this._wire();
     // A live dashboard pushes hass updates several times a second; each one re-renders
     // and wipes the transient tooltip, which read as constant flicker. Re-show the tip
